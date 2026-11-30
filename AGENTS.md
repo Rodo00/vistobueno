@@ -1,6 +1,6 @@
 # Guía de trabajo — VistoBueno
 
-Guía para integrantes del proyecto. Define convenciones, arquitectura y flujo de trabajo.
+Guía de trabajo del proyecto. Define convenciones, arquitectura y flujo de trabajo.
 
 ---
 
@@ -175,9 +175,7 @@ Módulo de IA (asistente del encargado — opt-in, advisory, NUNCA toca el semá
 ### Merge y aprobación
 
 - Antes de mergear a `master`, verificar que los tests pasen (`pytest tests/ -v`).
-- Si trabajas en la API, coordina con Integrante 3 antes de modificar `engine.py` o `checks.py`.
-- Si trabajas en el frontend, coordina con Integrante 1 antes de cambiar el contrato de la API.
-- El merge a `master` lo hace el integrante que terminó la tarea, después de verificar que todo funciona.
+- El merge a `master` lo hace quien terminó la tarea, después de verificar que todo funciona.
 
 ### Protección del CI
 
@@ -223,22 +221,15 @@ Antes de hacer commit, siempre:
 | Commits Git | **Español** |
 | IDs de reglas YAML | **Inglés** (identificadores de máquina) |
 
-### Documentación de trabajo (obligatorio)
+### Documentación de trabajo
 
-Cada integrante lleva una **bitácora semanal** en `docs/semana{N}_trabajo_{username}.md` con:
-- Datos generales (nombre, semana, fechas, rol)
-- Objetivos de la semana
-- Actividades realizadas (con fechas)
-- Evidencias producidas (archivos, commits, screenshots)
-- Relación con competencias curriculares
-- Dificultades y aprendizajes
-- Plan de la semana siguiente
+La documentación de trabajo vive en `docs/` (cronología, handovers y bitácoras
+históricas). No hay una bitácora semanal obligatoria.
 
 ### Convenciones de nombres de archivos
 
 | Tipo | Convención | Ejemplo |
 |------|------------|---------|
-| Bitácora semanal | `docs/semana{N}_trabajo_{username}.md` | `docs/semana2_trabajo_retblast.md` |
 | Contrato de API | `docs/CONTRATO_API.md` | — |
 | Handover de API | `docs/HANDOVER_{AREA}_{TEMA}.md` | `docs/HANDOVER_API_TIPO_DOCUMENTO.md` |
 | Tests | `tests/test_{area}_{descripcion}.py` | `tests/test_api_contract.py` |
@@ -351,7 +342,7 @@ Dependencias: Python 3.14, FastAPI, uvicorn, Pydantic, pyyaml, python-docx, PyMu
 2. Hacer commit del cambio en `flake.nix`.
 3. Correr `nix develop` para que Nix lo instale.
 
-**No instalar paquetes con `pip install`** — no serán reproducibles para otros integrantes.
+**No instalar paquetes con `pip install`** — no serán reproducibles para otros colaboradores.
 
 ### Pitfalls conocidos
 
@@ -471,27 +462,17 @@ Si necesitas agregar una regla de formato que no existe todavía:
 
 ---
 
-## Roles por integrante
+## Trabajo en el repositorio
 
-| Integrante | Rol principal | Responsabilidades |
-|------------|---------------|-------------------|
-| Integrante 1 | Backend / API | Endpoint, Pydantic, tests, documentación API |
-| Integrante 2 | Frontend / React | UI, upload, visualización de reportes |
-| Integrante 3 | Motor de reglas / Procesamiento | Checks, extractor, nuevas reglas, OCR |
+Cualquier colaborador puede modificar cualquier área del repositorio. No hay
+asignación fija de archivos por persona.
 
-> Ajustar esta tabla según los roles reales del equipo.
+La barrera de calidad es el CI: un cambio entra cuando los tests pasan y el
+pipeline del PR está verde, sin importar quién lo escribió. Las reglas de
+"Merge y aprobación" y "Protección del CI" siguen vigentes.
 
-### Límites de responsabilidad
-
-Cada integrante tiene su área para evitar conflictos de merge:
-
-| Integrante | Puede modificar | No debe modificar (sin coordinar) |
-|------------|-----------------|-----------------------------------|
-| Integrante 1 (Backend) | `api.py`, `api_models.py`, `buzon.py`, `constancia.py`, `notificacion.py`, `dspace.py`, `tools/dspace-fill/`, `scripts/verificar_secretos.py`, `tests/`, `docs/CONTRATO_API.md`, `docs/FLUJO_API.md` | `extractor.py`, `checks.py` (coordina con Int3) |
-| Integrante 2 (Frontend) | `frontend/` (React), `docs/` | `validator/` (coordina con Int1) |
-| Integrante 3 (Motor) | `engine.py`, `models.py`, `extractor.py`, `checks.py`, `prompts.py`, `tokenizer.py`, `analizadores.py`, `automata.py`, `compilador.py`, `dsl_check.py`, `llm.py`, `asistente.py`, YAML de reglas | `api.py`, `api_models.py` (coordina con Int1) |
-
-Si necesitas modificar un archivo que no es de tu área, **coordina primero** con el integrante responsable.
+La tabla de "Componentes existentes" describe qué hace cada módulo. Es una guía
+de lectura, no una asignación de propiedad.
 
 ---
 
@@ -581,7 +562,7 @@ vistobueno/
 │   ├── FLUJO_API.md                   # Flujo de la API en detalle
 │   ├── cronologia_trabajo.md          # Cronología del trabajo
 │   ├── ejemplo_respuesta_motor.json   # Salida de referencia del motor
-│   └── semana{N}_trabajo_{user}.md    # Bitácoras semanales
+│   └── semana{N}_trabajo_{user}.md    # Bitácoras semanales (histórico)
 ├── diseno/
 │   └── *.md                           # Documentación de diseño (ver índice)
 ├── scripts/
@@ -691,11 +672,11 @@ Al revisar un PR, verificar que:
 
 ## Próximos pasos propuestos
 
-1. **Int1**: remediación de la auditoría de 2026-10-26 (API, buzón, papeleo,
+1. **API**: remediación de la auditoría de 2026-10-26 (API, buzón, papeleo,
    userscript y escáner de secretos): **resuelto** — PR #65, #66, #67, #69 y
    rama `fix/api-hardening-b0-b1`. Detalle y criterios de aceptación:
    [`docs/HANDOVER_AUDITORIA_2026-10-26.md`](docs/HANDOVER_AUDITORIA_2026-10-26.md).
-2. **Int3**: correctitud del motor contra la tesis real — **AUD-01, AUD-02,
+2. **Motor**: correctitud del motor contra la tesis real — **AUD-01, AUD-02,
    AUD-04 y AUD-20 cerrados** con el PR #73; **AUD-03 y AUD-15** con el
    PR #78; **AUD-05, AUD-06 y AUD-07** cerrados en el PR #73; **AUD-24 a
    AUD-27** (capturas de la ficha) cerrados en el PR #75. Las decisiones de
@@ -703,25 +684,12 @@ Al revisar un PR, verificar que:
    (PR #98 a #106, `ca9a4100`) cierra además VA-01 a VA-07, VA-11, VA-14,
    VA-15 y VA-17. Criterios de aceptación:
    [`docs/HANDOVER_AUDITORIA_2026-10-26.md`](docs/HANDOVER_AUDITORIA_2026-10-26.md).
-3. **Int2**: pantalla de ficha de depósito (handover S8, AUD-16): **resuelto**
+3. **Frontend**: pantalla de ficha de depósito (handover S8, AUD-16): **resuelto**
    (PR #68). Queda pendiente solo el ajuste a los cambios de contrato de
-   Int1 (`X-VistoBueno-Token`) y a la captura corregida en el PR #75.
+   la API (`X-VistoBueno-Token`) y a la captura corregida en el PR #75.
 4. **Proceso**: `AbortController` en el upload y foco del dropzone bajo
    `StrictMode`: **resuelto** (implementado con timeout de 30 s y manejo de
    foco).
-
----
-
-## Evidencia para pasantía
-
-Cada integrante debe poder demostrar:
-
-| Competencia | Evidencia esperada |
-|-------------|-------------------|
-| Ingeniería de Software II | Arquitectura, diseño, manejo de errores, tests |
-| Estructura de Datos | Modelos de datos, serialización, mapeo motor→API |
-| Redes de Computadoras I | HTTP, REST, multipart, códigos de estado |
-| Ingeniería de Software I | Documentación técnica, contratos de API |
 
 ---
 
