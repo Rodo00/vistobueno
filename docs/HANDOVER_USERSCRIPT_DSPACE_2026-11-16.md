@@ -554,6 +554,11 @@ Queda ratificado y publicado:
 
 ### Userscript 1.2.0 (protocolo 2)
 
+> **Actualizado (2026-11-30):** la versión vigente del instalable es la
+> **1.3.0**. Mantiene el protocolo 2 y suma el idioma por fila y el índice de
+> contenidos (ver §5). El resto de este bloque describe el estado de la
+> entrega del 2026-11-16.
+
 - `vb_envio.protocolo = 2`. El estado de la versión 1.1.0 se **descarta**,
   no se migra (no identifica la revisión revisada).
 - Panel de confirmación en la página del ítem: muestra handle, título,
