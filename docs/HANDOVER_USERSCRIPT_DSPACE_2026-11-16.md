@@ -405,8 +405,10 @@ rechazándose. La prueba de API guarda también el 409 correcto como control.
 ## 5. Cobertura de campos y límites que no son nuevos defectos
 
 La [matriz de las 38 filas](auditoria_userscript_2026-11-16/cobertura_campos.csv)
-separa dato automático, dato manual y default de colección. Se cubren diez filas
-con el plan actual. No se pide automatizar las otras 28 por esta auditoría.
+separa dato automático, dato manual y default de colección. Se cubren once
+filas con el plan actual: las diez de la auditoría del 2026-11-16 más
+`dc.description.tableofcontents`, que el userscript 1.3.0 rellena desde el
+2026-11-30. No se pide automatizar las otras 27 por esta auditoría.
 Los defaults, como tipo, formato, idioma y OCDE, provienen de la colección; no
 asumirlos universales ni sobrescribirlos para otra colección. La selección DNI
 no implica soporte automático de pasaporte, CE y cédula.

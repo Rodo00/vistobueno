@@ -61,7 +61,7 @@ la sede.
 | API de validación | Listo | Contrato v1.14.0 |
 | Pantalla de ficha de depósito | Listo | Verificada contra la API real el 2026-11-04 |
 | Buzón de una ranura | Listo | "Última gana", un solo worker; 1 h de autorrelleno y 24 h de retención del trámite |
-| Userscript de relleno | Listo | Versión 1.2.0 (protocolo 2), `@connect localhost` |
+| Userscript de relleno | Listo | Versión 1.3.0 (protocolo 2), `@connect localhost` |
 | Mock de DSpace | Listo | Para ensayo sin tocar la instancia real |
 | Constancia (Modelo B) y fila del registro | Listo | Requiere `VISTOBUENO_FIRMA` y la plantilla oficial |
 | Hallazgos AUD-24 a AUD-27 del motor | **Cerrados** | PR #75: autores completos, asesora, año de portada y palabras clave limpias; ver §7 |
@@ -81,7 +81,7 @@ resuelve o se pospone el piloto; no se improvisa durante el ensayo.
 | 3 | Un `Host` ajeno se rechaza | `curl -s -o /dev/null -w "%{http_code}\n" -H "Host: atacante.example" http://127.0.0.1:8000/docs` → **400** |
 | 4 | La plantilla del Modelo B está en `recursos/` | Existe `recursos/TESIS DIGITAL MODELO B-2026.docx`, o `VISTOBUENO_PLANTILLA_CONSTANCIA` apunta a ella |
 | 5 | `VISTOBUENO_FIRMA` está definida | `curl` a `POST /constancia` con una ficha de prueba no devuelve **500** |
-| 6 | El userscript está instalado en Tampermonkey en su versión actual | Tampermonkey muestra **1.2.0** en la lista de scripts. La 1.1.0 habla el protocolo 1: no es compatible con el contrato v1.14.0 |
+| 6 | El userscript está instalado en Tampermonkey en su versión actual | Tampermonkey muestra **1.3.0** en la lista de scripts. La 1.1.0 habla el protocolo 1: no es compatible con el contrato v1.14.0 |
 | 7 | La SPA está levantada y apuntando a la API local | La pantalla de carga abre y el botón de subir documento responde |
 | 8 | Hay un documento de prueba aprobado | Una tesis real del operador o `docs/ejemplos/doc_bueno.docx`. **Nunca** una plantilla oficial vacía |
 | 9 | El navegador no tiene una ficha de una sesión anterior | La clave `vb-ficha-deposito` de `localStorage` está limpia |
@@ -187,7 +187,7 @@ curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8000/deposito
 ```
 
 **Esperado:** `404`. Si devuelve `200`, el userscript instalado es el
-antiguo (1.1.0): hay que actualizarlo a la versión 1.2.0.
+antiguo (1.1.0): hay que actualizarlo a la versión 1.3.0.
 
 ### Paso 9 — Confirmar el ítem archivado
 
