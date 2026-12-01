@@ -18,6 +18,9 @@ export const CAMPO_PALABRAS = 'dc.subject'
 export const CAMPO_ANIO = 'dc.date.issued'
 export const CAMPO_ESCUELA = 'escuela'
 export const CAMPO_JURADO = 'renati.juror'
+export const CAMPO_INDICE = 'dc.description.tableofcontents'
+export const CAMPO_RESUMEN_EN = 'dc.description.abstract.en'
+export const CAMPO_PALABRAS_EN = 'dc.subject.en'
 export const CAMPO_MATRICULA = 'matricula'
 export const CAMPO_DNI_AUTOR = 'renati.author.dni'
 export const CAMPO_DNI_ASESOR = 'renati.advisor.dni'
@@ -35,6 +38,9 @@ export const CAMPOS_EXTRAIDOS = [
   { campo: CAMPO_ANIO, etiqueta: 'Año de emisión', tipo: 'texto' },
   { campo: CAMPO_ESCUELA, etiqueta: 'Escuela', tipo: 'texto' },
   { campo: CAMPO_JURADO, etiqueta: 'Jurado', tipo: 'texto' },
+  { campo: CAMPO_INDICE, etiqueta: 'Índice de contenidos', tipo: 'area', filas: 10 },
+  { campo: CAMPO_RESUMEN_EN, etiqueta: 'Resumen (inglés)', tipo: 'area', filas: 10 },
+  { campo: CAMPO_PALABRAS_EN, etiqueta: 'Palabras clave (inglés)', tipo: 'lista' },
 ]
 
 export const CAMPOS_MANUALES = [
