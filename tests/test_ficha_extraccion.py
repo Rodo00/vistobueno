@@ -1,6 +1,6 @@
 """Tests de la captura de la ficha de depósito (diseño 17).
 
-Verifican que el motor expone, con página, el texto completo de los 8 campos
+Verifican que el motor expone, con página, el texto completo de los 11 campos
 que publica `reporte["ficha"]` (el ORCID del asesor se detecta desde la
 carátula desde 2026-11-23; `renati.juror` sigue sin capturarse: diseño 17 §6),
 y que la captura es de SOLO LECTURA: no cambia el semáforo ni agrega reglas de
@@ -27,7 +27,7 @@ def _ficha(path: str) -> dict:
     return build_report(resultados)["ficha"]
 
 
-def test_ficha_captura_los_ocho_campos_del_doc_bueno():
+def test_ficha_captura_las_once_claves_del_doc_bueno():
     path = compilar_docx(configuracion_base())
     try:
         ficha = _ficha(path)
@@ -36,18 +36,63 @@ def test_ficha_captura_los_ocho_campos_del_doc_bueno():
 
         os.unlink(path)
 
-    # Las 8 claves que publica el motor (renati.juror sigue sin capturarse).
+    # Las 11 claves que publica el motor (renati.juror sigue sin capturarse).
     assert set(ficha) == {
         "dc.title",
         "dc.contributor.author",
         "dc.contributor.advisor",
         "renati.advisor.orcid",
         "dc.description.abstract",
+        "dc.description.abstract.en",
         "dc.subject",
+        "dc.subject.en",
         "dc.date.issued",
         "escuela",
+        "dc.description.tableofcontents",
     }
     assert all(dato["detectado"] for dato in ficha.values())
+
+
+def test_ficha_captura_el_indice_y_el_resumen_en_ingles():
+    """El índice, el abstract y las keywords en inglés también se capturan."""
+    path = compilar_docx(configuracion_base())
+    try:
+        ficha = _ficha(path)
+    finally:
+        import os
+
+        os.unlink(path)
+
+    # Índice de contenidos: una línea por entrada.
+    indice = ficha["dc.description.tableofcontents"]["valor"]
+    lineas = indice.split("\n")
+    assert len(lineas) > 5
+    assert lineas[0].startswith("PRESENTACIÓN")
+    assert all(linea.strip() for linea in lineas)
+
+    # Resumen en inglés: texto del abstract, sin la línea de keywords.
+    resumen_en = ficha["dc.description.abstract.en"]["valor"]
+    assert resumen_en.startswith("abstract0")
+    assert "Keywords" not in resumen_en
+
+    # Palabras clave en inglés: lista de tres.
+    assert ficha["dc.subject.en"]["valor"] == ["keyword0", "keyword1", "keyword2"]
+
+
+def test_el_indice_no_detectado_si_el_documento_no_lo_tiene():
+    """Sin «INDICE DE CONTENIDOS» el campo viaja como no detectado."""
+    cfg = configuracion_base()
+    cfg["headings"] = [h for h in cfg["headings"] if h != "INDICE DE CONTENIDOS"]
+    path = compilar_docx(cfg)
+    try:
+        ficha = _ficha(path)
+    finally:
+        import os
+
+        os.unlink(path)
+
+    assert ficha["dc.description.tableofcontents"]["detectado"] is False
+    assert ficha["dc.description.tableofcontents"]["valor"] is None
 
 
 def test_ficha_valores_esperados_del_doc_bueno():

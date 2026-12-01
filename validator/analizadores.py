@@ -1631,11 +1631,16 @@ class AnalizadorExtraccion(Analizador):
         if not campo:
             return True, "extraccion sin campo"
 
+        modo = self.config.get("modo", "texto")
+        if modo == "indice":
+            valor_indice, nodo_indice = self._captura_indice(extracted)
+            self.ficha.append({"campo": campo, "valor": valor_indice, "nodo": nodo_indice})
+            return True, f"extraccion {campo}: {self._resumen(valor_indice)}"
+
         piezas = self._piezas(extracted)
         if not piezas:
             return True, f"extraccion {campo}: sin valor"
 
-        modo = self.config.get("modo", "texto")
         valor: str | list[str]
         if modo == "lista":
             valor = self._valores_lista(piezas)
@@ -1647,6 +1652,21 @@ class AnalizadorExtraccion(Analizador):
 
         self.ficha.append({"campo": campo, "valor": valor, "nodo": piezas[0][1]})
         return True, f"extraccion {campo}: {self._resumen(valor)}"
+
+    def _captura_indice(self, extracted: ExtractedDocx) -> tuple[str, object | None]:
+        """Índice de contenidos: una línea por entrada (título y página).
+
+        Reutiliza el lector de entradas del índice que ya usan las reglas
+        de validación. Devuelve el texto y el nodo de la primera entrada
+        (el que resuelve la página de origen).
+        """
+        entradas = _entradas_indice(
+            extracted,
+            self.config.get("regex_indice", REFERENCIA_INDICE),
+        )
+        valor = "\n".join(" ".join(e["texto"].split()) for e in entradas if e["texto"].strip())
+        nodo = entradas[0]["nodo"] if entradas else None
+        return valor, nodo
 
     def _piezas(self, extracted: ExtractedDocx) -> list[tuple[str, object]]:
         """Devuelve `(texto, nodo)` de cada párrafo objetivo.
