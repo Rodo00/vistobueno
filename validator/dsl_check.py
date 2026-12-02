@@ -57,6 +57,7 @@ _SECCIONES = (
     "toc_numeracion",
     "deteccion_tipo",
     "extraccion",
+    "pie_efectivo",
 )
 
 # Campos interpretados como expresiones regulares por los analizadores.

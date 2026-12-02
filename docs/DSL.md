@@ -125,11 +125,12 @@ atributo_xml:
   apunta al primero.
 - `eq` compara el primer valor del atributo; `all_eq` todos; `contains`
   subcadena (con `ignore_case`).
-- `tolerancia` (entero, opcional) permite `eq`/`all_eq` numéricos con un
+- `tolerancia` (número, opcional) permite `eq`/`all_eq` numéricos con un
   desvío máximo: el valor cumple si `|valor - esperado| <= tolerancia`.
   Se usa p. ej. en `sangria_parrafo` (esperado 720 twips, tolerancia 12) para
-  aceptar los 708/709 twips (~1.25 cm) de las plantillas oficiales. Si el
-  valor o el esperado no son numéricos, se compara por igualdad exacta.
+  aceptar los 708/709 twips (~1.25 cm) de las plantillas oficiales, y en los
+  márgenes (esperado 1417.32 twips, tolerancia 1) para aceptar 1417 y 1418.
+  Si el valor o el esperado no son numéricos, se compara por igualdad exacta.
 - `contexto: cuerpo` restringe la consulta al cuerpo real (entre el heading
   "Introducción" y el de "Referencias"/"Bibliografía"/"Anexos") y excluye
   títulos, párrafos vacíos y líneas de caption `Nota.`/`Fuente.`.
@@ -547,6 +548,31 @@ nota_pie:
 
 Usado por la regla *notas_al_pie_consistencia* (warning, estándar Word;
 el manual no la regula).
+
+### 13b. `pie_efectivo` → `AnalizadorPieEfectivo` (RN-01)
+
+Comprueba si el **pie efectivo de la primera sección** imprime un número de
+página en la carátula.
+
+```yaml
+pie_efectivo:
+  parte: document
+  contexto: todos
+  xpath: //w:sectPr[1]
+  n_a_si_sin_nodos: true
+  footer_xpath: //w:instrText[contains(concat(' ', normalize-space(.), ' '), ' PAGE ')]
+```
+
+- Inspecciona el **primer** `w:sectPr` del documento (no cualquier `sectPr`).
+- Si declara `w:titlePg` activo (sin `w:val="0"`/`"false"`/`"off"`), el pie
+  efectivo es `first` y la regla se declara **n/a**: la carátula está cubierta
+  por `caratula_no_se_enumera` (severidad `error`).
+- Si no declara `titlePg`, el pie efectivo es `default`. Comprueba si algún pie
+  del paquete contiene un campo `PAGE`: si lo hay, Word lo imprime en la
+  carátula y la regla falla como aviso (`warning`).
+- `n_a_si_sin_nodos: true` permite declarar n/a cuando no hay `sectPr`.
+
+Usado por la regla *folio_caratula* (warning, Manual párr. 184; RN-01).
 
 ### 14. `toc_apunta` → `AnalizadorTocApunta` (F2 ítem 11)
 

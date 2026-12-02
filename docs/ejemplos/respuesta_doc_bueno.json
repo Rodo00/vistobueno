@@ -109,9 +109,9 @@
     ]
   },
   "resumen": {
-    "total": 54,
+    "total": 55,
     "total_evaluadas": 44,
-    "reglas_no_aplicables": 10,
+    "reglas_no_aplicables": 11,
     "fallidos_error": 0,
     "fallidos_warning": 0
   },
@@ -379,6 +379,18 @@
       "fuente": "MANUAL REVISADO TERCERA VERSION OBSERVACIONES 11-07-2025.docx",
       "cita": "\"La página número i, se cuenta, pero no se enumera.\"",
       "aplicable": true
+    },
+    {
+      "rule_id": "folio_caratula",
+      "paso": true,
+      "severidad": "warning",
+      "mensaje": "La carátula (página i) no muestra número de página",
+      "esperado": "sin número visible",
+      "encontrado": "no aplica a este documento",
+      "ubicacion": "Carátula, especificaciones (párr. 184)",
+      "fuente": "MANUAL REVISADO TERCERA VERSION OBSERVACIONES 11-07-2025.docx",
+      "cita": "\"La página número i, se cuenta, pero no se enumera.\"",
+      "aplicable": false
     },
     {
       "rule_id": "caratula_universidad_negrita_mayusculas",
@@ -770,7 +782,7 @@
     "archivo_nombre": "doc_bueno.docx",
     "archivo_tamano_bytes": 5835,
     "reglas_evaluadas": 44,
-    "reglas_totales": 54,
+    "reglas_totales": 55,
     "version_esquema": "2026-09-01",
     "tipo_documento_declarado": null,
     "tipo_documento_inferido": "tinv_cuantitativo",

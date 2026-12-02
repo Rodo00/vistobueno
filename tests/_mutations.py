@@ -19,7 +19,7 @@ import yaml
 from _docx_builder import _ANADIDAS_REVISION, _HEADINGS_CUANT, _headings_insertadas
 
 # ---------------------------------------------------------------------------
-# Nombres de las reglas de reglas_unt.yaml (50).
+# Nombres de las reglas de reglas_unt.yaml (55).
 # ---------------------------------------------------------------------------
 
 REGLAS = [
@@ -45,6 +45,7 @@ REGLAS = [
     "numeracion_preliminares_romano",
     "numeracion_cuerpo_arabigo",
     "caratula_no_se_enumera",
+    "folio_caratula",
     "caratula_universidad_negrita_mayusculas",
     "caratula_facultad_negrita_mayusculas",
     "caratula_titulo_negrita_mixta",
@@ -189,6 +190,10 @@ REGLAS_ACOPLADAS = {
     # (Las reglas de TOC pasan a n/a con ese renombre, pero el `found` exitoso
     # es "cumple" en ambos casos -> sin acople observable.)
     "indice_subdivisiones": {"indice_paginas_separadas"},
+    # caratula_no_se_enumera y folio_caratula comparten la mutación titlepg=False:
+    # quitar titlePg hace que ambas fallen (error y aviso respectivamente).
+    "caratula_no_se_enumera": {"folio_caratula"},
+    "folio_caratula": {"caratula_no_se_enumera"},
     # estructura_tinv_cuantitativo renombra "SITUACIÓN PROBLEMÁTICA" ->
     # "PROBLEMÁTICA Y CONTEXTO": la entrada "1.1. SITUACIÓN PROBLEMÁTICA" del
     # índice deja de apuntar a una sección real (falla indice_apunta_secciones).
@@ -228,6 +233,7 @@ NO_APLICABLES_BASE = {
     "referencias_maximo_tsp_sesion",
     "anexos_minimos_cualitativo",
     "proyecto_caratula_texto",
+    "folio_caratula",
 }
 
 
@@ -440,6 +446,7 @@ _MUTACIONES = {
     # formato realmente incorrecto para seguir probando la regla.
     "numeracion_cuerpo_arabigo": lambda c: c.update(final_numtype="lowerRoman"),
     "caratula_no_se_enumera": lambda c: c.update(titlepg=False),
+    "folio_caratula": lambda c: c.update(titlepg=False),
     "caratula_universidad_negrita_mayusculas": lambda c: c["portada"]["univ"].update(negrita=False),
     "caratula_facultad_negrita_mayusculas": lambda c: c["portada"]["facultad"].update(
         negrita=False
