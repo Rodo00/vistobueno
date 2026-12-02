@@ -21,9 +21,18 @@ const VBMapeador = (() => {
 	}
 
 	function comoLista(valor) {
+		// Una lista de valores (palabras clave) puede llegar como TEXTO con
+		// saltos de línea: la pantalla de ficha muestra un valor por línea y
+		// el operador lo edita en un textarea, así que el valor vuelve como
+		// string. Sin partirlo, las dos palabras clave irían a una sola fila
+		// del formulario oficial.
 		if (valor === null || valor === undefined) return [];
 		if (Array.isArray(valor)) return valor.filter((v) => typeof v === "string" && v.trim());
-		return typeof valor === "string" && valor.trim() ? [valor] : [];
+		if (typeof valor !== "string") return [];
+		return valor
+			.split("\n")
+			.map((v) => v.trim())
+			.filter(Boolean);
 	}
 
 	function listaPosicional(valor) {

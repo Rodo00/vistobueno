@@ -103,6 +103,19 @@ test("las palabras clave van en UNA operación: dos se pisarían entre sí", () 
 	assert.strictEqual(ops.length, 1);
 });
 
+test("las palabras clave editadas en la pantalla llegan como texto y se parten por línea", () => {
+	// El textarea de la pantalla de ficha devuelve un string con un valor
+	// por línea. Sin partirlo, las cuatro palabras clave irían a dos filas
+	// del formulario oficial y con el idioma equivocado.
+	const ficha = fichaCompleta();
+	ficha.extraidos.find((e) => e.campo === "dc.subject").valor = "títeres\nlectura";
+	ficha.extraidos.find((e) => e.campo === "dc.subject.en").valor = "puppets\nreading";
+	const plan = VBMapeador.construirPlan(ficha, SELECTORES);
+	const palabras = plan.operaciones.find((op) => op.selector === SELECTORES.palabrasClave);
+	assert.deepStrictEqual(palabras.valores, ["títeres", "lectura", "puppets", "reading"]);
+	assert.deepStrictEqual(palabras.idiomas, ["spa", "spa", "eng", "eng"]);
+});
+
 test("sin palabras clave en inglés el idioma de las filas es español", () => {
 	const ficha = fichaCompleta();
 	ficha.extraidos.find((e) => e.campo === "dc.subject.en").valor = [];
@@ -220,6 +233,9 @@ test("listaPosicional conserva los huecos; comoLista los descarta", () => {
 	assert.deepStrictEqual(VBMapeador.listaPosicional(["", "B", ""]), ["", "B", ""]);
 	assert.deepStrictEqual(VBMapeador.listaPosicional(["", "B"]), ["", "B"]);
 	assert.deepStrictEqual(VBMapeador.comoLista(["", "B"]), ["B"]);
+	// Un texto con un valor por línea (así vuelve de la pantalla de ficha)
+	// se parte en una fila por valor.
+	assert.deepStrictEqual(VBMapeador.comoLista("a\nb"), ["a", "b"]);
 });
 
 test("ORCID extraído prevalece aun si está vacío o no fue detectado", () => {

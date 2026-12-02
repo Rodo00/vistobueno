@@ -1043,6 +1043,11 @@ campo existente desaparece ni cambia de tipo.
   elección del operador nunca se pisa. El resumen y las palabras clave en
   español e inglés van en la misma operación de filas: dos operaciones
   separadas se pisarían entre sí al conciliar las filas sobrantes.
+- **Palabras clave editadas en la pantalla**: el campo es una lista, pero la
+  pantalla lo muestra en un textarea con un valor por línea. Si el operador
+  lo edita, el valor vuelve como texto con saltos de línea (el contrato
+  admite `str | list[str]`); el userscript lo parte por línea y escribe una
+  fila por palabra clave, con su idioma.
 - **SPA**: la pantalla de ficha muestra los tres campos nuevos (índice de
   contenidos, resumen en inglés y palabras clave en inglés) y los deja
   editables antes de publicar la ficha.

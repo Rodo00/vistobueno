@@ -413,6 +413,13 @@ Los defaults, como tipo, formato, idioma y OCDE, provienen de la colección; no
 asumirlos universales ni sobrescribirlos para otra colección. La selección DNI
 no implica soporte automático de pasaporte, CE y cédula.
 
+El idioma de una fila se fija solo si su selector está vacío: la elección del
+operador no se pisa. El selector real de DSpace 8.1 es el `div.col-xs-2 select`
+de la misma fila y su valor inicial es `N/A` (vacío), según el DOM guardado en
+`recursos/form dspace/`. Las palabras clave que el operador edita en la
+pantalla de ficha vuelven como texto con un valor por línea; el userscript las
+parte por línea y escribe una fila por palabra clave, con su idioma.
+
 El año usa un input editable dentro de `ds-number-picker`; el bundle enlaza
 change a su método de actualización. El mes y día son widgets aparte, fuera del
 plan automático. Que exista una ruta de evento adecuada no demuestra persistencia;

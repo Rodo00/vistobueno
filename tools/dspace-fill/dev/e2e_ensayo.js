@@ -169,8 +169,20 @@ async function leerFichaBuzon() {
 	};
 	const resumenEs = valorDe("dc.description.abstract");
 	const resumenEn = valorDe("dc.description.abstract.en");
-	const palabrasEs = valorDe("dc.subject") || [];
-	const palabrasEn = valorDe("dc.subject.en") || [];
+	// Las palabras clave pueden venir como lista o como texto con un valor
+	// por línea (así vuelve si el operador las editó en la pantalla).
+	const comoLista = (valor) => {
+		if (Array.isArray(valor)) return valor;
+		if (typeof valor === "string" && valor.trim()) {
+			return valor
+				.split("\n")
+				.map((v) => v.trim())
+				.filter(Boolean);
+		}
+		return [];
+	};
+	const palabrasEs = comoLista(valorDe("dc.subject"));
+	const palabrasEn = comoLista(valorDe("dc.subject.en"));
 	const indiceEsperado = valorDe("dc.description.tableofcontents");
 
 	const resumenEsperado = [];
