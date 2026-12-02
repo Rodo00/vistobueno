@@ -693,6 +693,26 @@ reglas:
     # preliminares (límite documentado en el handover).
     xpath: (//w:sectPr)[position() = last()]/w:pgNumType[@w:start = '1' and count((//w:sectPr)[position() < last()]) > 0]
     comparacion: not_exists
+- id: numeracion_secuencia_paginas
+  tipo: numeracion_paginas
+  descripcion: Los números de página del índice forman una secuencia válida (romanos, luego arábigos, correlativos)
+  valor_esperado: secuencia romana no-decreciente seguida de arábigos; primer arábigo = último romano + 1
+  severidad: warning
+  ubicacion: Sección "Formato general" (párr. 139-140)
+  fuente: MANUAL REVISADO TERCERA VERSION OBSERVACIONES 11-07-2025.docx
+  cita: >-
+    "Las páginas preliminares son numeradas en romanos minúscula en orden correlativo; ...
+    La numeración en arábigos se inicia en la introducción contando el número de páginas en romanos
+    (por ejemplo, si la numeración de las páginas preliminares termina en "xi", corresponde a la
+    primera página de la Introducción el número 12)."
+  origen_cita: parafasis
+  # RN-08 (2026-12-01): valida la secuencia de números de página del índice.
+  # Tres invariantes: (1) cada página parsea como romano o arábigo;
+  # (2) no-decreciente con transición romano→arábigo; (3) primer arábigo =
+  # último romano + 1. n/a cuando no hay números de página.
+  numeracion_paginas:
+    operacion: secuencia_paginas
+    regex_indice: "^indice(\\s+de\\s+contenidos)?$"
 - id: caratula_no_se_enumera
   tipo: presencia_xml
   descripcion: La carátula (página i) no muestra número visible

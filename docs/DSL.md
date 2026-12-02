@@ -620,6 +620,37 @@ toc_numeracion:
 
 Usado por la regla *indice_numeracion_jerarquica* (warning, Manual párr. 194).
 
+### 15b. `numeracion_paginas` → `AnalizadorNumeracionPaginas` (RN-08)
+
+Valida la **secuencia de números de página** que imprime el índice de
+contenidos:
+
+```yaml
+numeracion_paginas:
+  operacion: secuencia_paginas
+  regex_indice: "^indice(\\s+de\\s+contenidos)?$"
+```
+
+- La página de cada entrada es su **último token** separado por espacios (el
+  tabulador de Word ya llega como espacio).
+- **Invariante 1 — página parseable:** cada página debe ser un romano
+  (`vii`, `xii`) o un arábigo (`13`, `115`). Una página que no parsea falla
+  con `paginas_invalidas`.
+- **Invariante 2 — orden no-decreciente:** los romanos van antes que los
+  arábigos, y dentro de cada grupo el valor no disminuye. Un romano después de
+  un arábigo falla con `roman_despues_arabigo`; un arábigo menor que el
+  anterior falla con `arabigo_decreciente`.
+- **Invariante 3 — transición:** el primer arábigo debe ser el último romano
+  más uno. Si no, falla con `transicion_invalida`.
+- Sin región de índice, o con entradas que no imprimen página, la regla
+  **pasa (n/a)**.
+
+Un documento con solo romanos o solo arábigos pasa: no hay transición que
+verificar.
+
+Usado por la regla *numeracion_secuencia_paginas* (warning, Manual párr. 139-140;
+RN-08).
+
 ---
 
 ### 16. `deteccion_tipo` → `DeteccionTipo` (Fase B)
