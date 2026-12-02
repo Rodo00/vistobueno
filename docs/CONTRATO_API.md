@@ -1,7 +1,7 @@
 # Contrato de API — VistoBueno
 
-**Versión**: 1.14.0 (2026-11-16 — confirmación explícita del operador, revisión y dos ventanas)<br>
-**Fecha**: 2026-11-12<br>
+**Versión**: 1.16.0 (2026-11-30 — resumen e índice en inglés y en la ficha de depósito)<br>
+**Fecha**: 2026-11-30<br>
 **Estado**: Implementado
 
 > **Nota de lectura**: los títulos de sección con versión (por ejemplo,
@@ -69,6 +69,15 @@ rechazan con `422` antes de intentar abrirlos.
 
 El archivo se procesó correctamente y se evaluaron las reglas.
 
+En `resultados`, `fuente_principal` evalúa Times New Roman en la prosa
+de la carátula, los preliminares, el cuerpo, las referencias y los anexos.
+La regla excluye tablas, títulos de sección, captions y entradas del índice.
+
+`indice_subdivisiones` comprueba los títulos de los índices en los
+preliminares. Las reglas de contenidos también leen las entradas de un
+índice automático de Word. La comprobación de la secuencia usa los
+números guardados en el DOCX.
+
 ```json
 {
   "semaforo": "verde",
@@ -84,13 +93,13 @@ El archivo se procesó correctamente y se evaluaron las reglas.
     "extraidos": [
       {"campo": "dc.title", "valor": "Taller de dramatización de títeres…", "pagina": 1, "detectado": true},
       {"campo": "dc.contributor.author", "valor": ["Br. Apellido, Nombre"], "pagina": 1, "detectado": true},
-      {"campo": "dc.date.issued", "valor": null, "pagina": null, "detectado": false}
+      {"campo": "dc.date.issued", "valor": null, "pagina": null, "detectado": false},
+      {"campo": "renati.advisor.orcid", "valor": "0000-0002-1694-233X", "pagina": 1, "detectado": true}
     ],
     "manuales": [
       {"campo": "matricula", "valor": null},
       {"campo": "renati.author.dni", "valor": null},
-      {"campo": "renati.advisor.dni", "valor": null},
-      {"campo": "renati.advisor.orcid", "valor": null}
+      {"campo": "renati.advisor.dni", "valor": null}
     ]
   },
   "resumen": {
@@ -149,6 +158,20 @@ El archivo se procesó correctamente y se evaluaron las reglas.
 > donde las 10 reglas de otros tipos de documento no aplican. Por eso
 > `total` (50) ≠ `total_evaluadas` (44) y `reglas_no_aplicables` = 6.
 
+### ORCID del asesor
+
+Cada ficha verde incluye `renati.advisor.orcid` en `extraidos`. La API
+normaliza la captura del motor y comprueba el dígito de control. Si falta o es
+inválido, devuelve `valor: null`, `pagina: null` y `detectado: false`.
+
+La publicación y la conciliación conservan la ficha enviada. El userscript
+usa el valor de `extraidos` si existe la clave, incluidos `null` y texto vacío.
+Solo consulta `manuales` en fichas que carecen de esa clave extraída. El
+indicador `detectado` describe la detección inicial y no impide usar un valor
+editado. Un valor vacío omite el autorrelleno del campo. Un valor no vacío e
+inválido genera un aviso y los demás campos se rellenan. En ambos casos se
+conserva el valor que el operador ya ingresó en DSpace.
+
 ### Descripción de campos de respuesta
 
 | Campo | Tipo | Descripción |
@@ -159,11 +182,11 @@ El archivo se procesó correctamente y se evaluaron las reglas.
 | `deposito.estado` | `string` | Veredicto del depósito en DSpace (ver sección "Depósito en DSpace") |
 | `deposito.detalle` | `string?` | Nota de seguimiento cuando se depositó (cola de aprobación); motivo técnico cuando `"fallo"`; nota de configuración cuando `"deshabilitado"`; `null` en el resto de casos |
 | `ficha_deposito` | `object?` | Ficha de depósito (v1.7.0). **Solo con semáforo `"verde"`; `null` en cualquier otro caso**. Valores detectados del DOCX listos para que el operador los corrija (ver sección "Ficha de depósito") |
-| `ficha_deposito.extraidos[].campo` | `string` | Clave acordada: `dc.title`, `dc.contributor.author`, `dc.contributor.advisor`, `dc.description.abstract`, `dc.subject`, `dc.date.issued`, `escuela`, `renati.juror` |
+| `ficha_deposito.extraidos[].campo` | `string` | Clave acordada: `dc.title`, `dc.contributor.author`, `dc.contributor.advisor`, `dc.description.abstract`, `dc.description.abstract.en`, `dc.subject`, `dc.subject.en`, `dc.description.tableofcontents`, `dc.date.issued`, `escuela`, `renati.juror`, `renati.advisor.orcid` |
 | `ficha_deposito.extraidos[].valor` | `string \| array \| null` | Texto completo o lista de textos (autores, palabras clave); `null` si no detectado |
 | `ficha_deposito.extraidos[].pagina` | `int?` | Página de origen en el DOCX, si el motor la conoce |
 | `ficha_deposito.extraidos[].detectado` | `bool` | `true` si el motor encontró el elemento **y el valor es utilizable** (publicación vía `reglas_ficha.yaml`, diseño 17; `renati.juror` viaja `false`). Un valor vacío o con la forma equivocada viaja `false` con `valor=null` (v1.10.0) |
-| `ficha_deposito.manuales[].campo` | `string` | Clave acordada: `matricula`, `renati.author.dni`, `renati.advisor.dni`, `renati.advisor.orcid` |
+| `ficha_deposito.manuales[].campo` | `string` | Clave acordada: `matricula`, `renati.author.dni`, `renati.advisor.dni`. Se admite el ORCID del asesor en fichas anteriores. |
 | `ficha_deposito.manuales[].valor` | `string?` | Valor tecleado por el operador en pantalla; `null` desde el servidor |
 | `resumen.total` | `int` | Total de reglas presentes en el YAML de reglas |
 | `resumen.total_evaluadas` | `int` | Reglas realmente evaluadas sobre el documento |
@@ -516,8 +539,8 @@ curl -X POST "http://localhost:8000/validar?incluir_prompts_ia=false" \
 | `413` | Archivo excede 10 MB |
 | `415` | Tipo de archivo no soportado (no es `.docx`) |
 | `422` | Solicitud mal formada (sin campo `archivo`) / Cabecera ZIP inválida / Archivo vacío / DOCX corrupto o sin estructura válida / Correo inválido / Falta la atestación del operador o la revisión esperada / Handle no institucional |
-| `429` | Se superó el límite de peticiones de validación (header `Retry-After`) |
-| `500` | Error interno del servidor |
+| `429` | Se superó el límite de peticiones de validación o la cota de validaciones simultáneas (header `Retry-After`) |
+| `500` | Error interno del servidor (el detalle no incluye la excepción; el diagnóstico queda en el log del servidor) |
 
 ---
 
@@ -557,11 +580,12 @@ pre-llenar).
 
 - Contiene los valores que el operador necesita para el depósito:
   **extraídos** del DOCX por el motor (título, autores, asesor, resumen,
-  palabras clave, año de emisión, escuela y jurado opcional) y
+  resumen en inglés, palabras clave, palabras clave en inglés, índice de
+  contenidos, año de emisión, escuela y jurado opcional) y
   **manuales** (matrícula, DNI del autor, DNI del asesor, ORCID), que
   viajan vacíos y el operador llena en pantalla.
 - Los extraídos los publica el motor vía la sección DSL `extraccion`
-  (`reglas_ficha.yaml`, diseño 17): 7 campos capturados sobre el mismo
+  (`reglas_ficha.yaml`, diseño 17): 11 campos capturados sobre el mismo
   árbol del documento, sin afectar el semáforo ni el resumen.
   `renati.juror` viaja con `detectado=false` (viabilidad negativa
   documentada en el diseño 17: la sección de firmas no es confiable);
@@ -760,14 +784,38 @@ manual está en `docs/HANDOVER_DESPLIEGUE_MAQUINA_OPERADOR.md`.
 `POST /validar` recompila el DSL en cada request: el recurso a proteger es
 el CPU del proceso. Por defecto rige un **cupo adaptativo por CPU**: la
 API acumula los segundos reales de trabajo de cada validación y los
-"fuga" a `2.0` s por ventana de `60` s. Una petición entra si la deuda
+"fuga" a `5.0` s por ventana de `60` s. Una petición entra si la deuda
 está por debajo del presupuesto; si no, responde `429` con
 `Retry-After`.
 
 El presupuesto es el mismo en cualquier equipo; lo que cambia es cuántas
-peticiones caben: ~33 seguidas en un equipo de 60 ms por validación,
-~8 en uno de 250 ms. La tasa sostenida también se ajusta sola (2 s de
+peticiones caben: ~83 seguidas en un equipo de 60 ms por validación,
+~20 en uno de 250 ms. La tasa sostenida también se ajusta sola (5 s de
 CPU por minuto). No hay que calibrar nada por hardware.
+
+El presupuesto cubre **una tesis completa**. Medido con las dos tesis
+reales del corpus (después de RI-07, PR #126), una validación consume
+entre **1.5 y 3.8 s de CPU**: el coste depende del documento y del estado
+del proceso (la compilación del DSL y la caché de expresiones regulares
+se recalculan en cada petición). Con el valor predeterminado:
+
+- **una tesis SIEMPRE entra** (la más cara medida cuesta 3.8 s < 5 s): el
+  operador nunca queda bloqueado por un documento;
+- **dos tesis consecutivas SIEMPRE entran**: la segunda se admite
+  mientras la deuda de la primera sigue por debajo de 5 s;
+- **la tercera espera** cuando las dos anteriores consumieron más de 5 s
+  en total (lo normal: 2 × 3.6 s = 7.2 s). Si la máquina valida más
+  rápido, entra una tercera.
+
+Ese es el criterio de cierre de RI-01: la carga siguiente no queda
+bloqueada por la anterior, pero una ráfaga de tesis sí se corta. El
+presupuesto es un límite de **trabajo por minuto**, no un contador de
+tesis: por eso la espera del `429` se calcula con la deuda medida (entre
+12 y 31 s según el coste real de la validación y el tiempo transcurrido)
+y no es un valor fijo.
+
+`POST /asistente/explicar` consume el mismo cupo: valida el DOCX con el
+mismo motor, así que cobra el mismo trabajo.
 
 Si se define `VISTOBUENO_RATE_LIMIT_MAX`, vuelve el límite de **ventana
 fija por IP** (comportamiento previo) y el modo adaptativo queda
@@ -777,13 +825,50 @@ desactivado.
 |----------|---------|-------------|
 | `VISTOBUENO_RATE_LIMIT_VENTANA_SEG` | `60` | Ventana en segundos (ambos modos). |
 | `VISTOBUENO_RATE_LIMIT_MAX` | — | Si se define, activa la ventana fija por IP. `0` la desactiva. |
-| `VISTOBUENO_RATE_LIMIT_CPU_SEG` | `2.0` | Presupuesto de CPU por ventana del modo adaptativo. `0` lo desactiva. |
+| `VISTOBUENO_RATE_LIMIT_CPU_SEG` | `5.0` | Presupuesto de CPU por ventana del modo adaptativo. `0` lo desactiva. |
 | `VISTOBUENO_RATE_LIMIT_PAPELES_CPU_SEG` | `1.0` | Presupuesto de CPU por ventana del papeleo. `0` lo desactiva. |
+
+Desactivar el presupuesto (`0`) no desactiva la **cota de
+simultaneidad**: esa cota protege la máquina (no deja que varias
+validaciones pesadas corran a la vez), no la contabilidad del cupo.
 
 El coste que se cobra es **CPU del hilo que hizo el trabajo**, no la
 latencia: con varias peticiones a la vez, la espera del GIL no es trabajo
 y no se cobra. En el modo legacy (`VISTOBUENO_RATE_LIMIT_MAX` definido) el
 cupo de CPU no se cobra: ese modo cuenta peticiones por IP.
+
+### Cota de operaciones pesadas simultáneas
+
+El cupo se consulta **antes** del trabajo pesado: el coste real solo se
+conoce al terminar. Sin una cota de simultaneidad, una ráfaga paralela
+entra entera y carga el equipo por encima del presupuesto. Medido con
+las tesis reales del corpus: 4 tesis en paralelo entraron las cuatro
+(14.2 s de CPU) y la carga siguiente quedó bloqueada 102 s.
+
+Por eso hay además una **cota de dos operaciones pesadas a la vez**
+(`MAX_VALIDACIONES_CONCURRENTES`): como máximo dos peticiones pesadas a
+la vez; las demás reciben `429` con `Retry-After` y una espera estimada a
+partir del último coste medido. La cota no depende del entorno.
+
+El hueco cubre **solo el trabajo de CPU**: se toma dentro del hilo que
+valida y se suelta cuando ese trabajo acaba. Por eso una espera externa
+no retiene la capacidad de la API:
+
+- la notificación por correo (`notificar=true`) espera al SMTP **fuera**
+  del hueco;
+- `POST /asistente/explicar` espera al LLM **fuera** del hueco (tiene su
+  propia cota, `MAX_IA_CONCURRENTES`, también de dos: si la espera al LLM
+  retuviera un hueco de validación, dos explicaciones en curso dejarían
+  `/validar` sin servicio aunque la máquina estuviera ociosa).
+
+Si la tarea se cancela (el cliente se desconecta), el hilo sigue
+trabajando: suelta el hueco y cobra su coste real cuando termina. El
+margen es el mismo de la política de cupos: una tesis entra y dos
+seguidas también; la tercera espera cuando las dos anteriores pasaron el
+presupuesto.
+
+El papeleo tiene su propia cota (`MAX_PAPELES_CONCURRENTES`, también dos):
+generar un DOCX/XLSX es más caro que validar.
 
 `POST /constancia` y `POST /fila-registro` tienen su propio cupo
 adaptativo (`1.0` s por ventana): generar DOCX/XLSX es más caro que
@@ -872,8 +957,10 @@ endpoints responden según se indica a continuación.
 ### `GET /asistente/estado`
 
 Devuelve si el módulo de IA está disponible y el modelo en uso. Siempre
-devuelve `200`: si no hay `OLLAMA_URL` o el servicio no responde,
-responde con `disponible=false`.
+devuelve `200`: si no hay `OLLAMA_URL`, si el servicio no responde o si
+la `OLLAMA_URL` está mal formada, responde con `disponible=false`. La
+sonda espera como máximo 5 s (el plazo del cliente LLM es mayor): un
+servicio que acepta la conexión pero no contesta no cuelga la SPA.
 
 **Respuesta (200):**
 
@@ -882,7 +969,8 @@ responde con `disponible=false`.
 | `disponible` | `bool` | `true` si el servicio de IA responde |
 | `modelo` | `string` | Nombre del modelo en uso; vacío si no disponible |
 
-Sin `OLLAMA_URL`: `{"disponible": false, "modelo": ""}`.
+Sin `OLLAMA_URL`: `{"disponible": false, "modelo": ""}`. Con una URL
+mal formada, el mismo resultado (el error queda en el log del servidor).
 
 ### `POST /asistente/explicar`
 
@@ -892,7 +980,9 @@ misma validación de entrada que `POST /validar` (extensión, content-type,
 tamaño y firma ZIP).
 
 Es **advisory**: la salida de la IA es solo texto de apoyo para el
-encargado, nunca modifica el semáforo ni el reporte de validación.
+encargado, nunca modifica el semáforo ni el reporte de validación. Al LLM
+se le envía solo el bloque de fallos (regla, severidad, esperado,
+encontrado y cita), no el texto completo de la tesis.
 
 **Cuerpo:** `multipart/form-data` con campo `archivo` (`.docx`).
 
@@ -901,10 +991,26 @@ encargado, nunca modifica el semáforo ni el reporte de validación.
 | Código | Significado |
 |--------|-------------|
 | `200` | Explicaciones y prioridades generadas por el LLM |
-| `400` | Sin archivo en la solicitud |
+| `400` | Campo `archivo` presente pero sin nombre |
+| `413` | Archivo excede el tamaño máximo (10 MB) |
 | `415` | Tipo de archivo no soportado |
-| `422` | Archivo corrupto, no es DOCX válido |
-| `503` | Módulo de IA no disponible (falta `OLLAMA_URL`) |
+| `422` | Archivo ausente, corrupto o no es un DOCX válido **o** respuesta de IA no interpretable |
+| `429` | Cupo de CPU agotado, cota de validaciones ocupada o cota de explicaciones con IA ocupada: la espera indicada en `Retry-After` y en el mensaje es la misma |
+| `500` | Error interno del validador (por ejemplo, configuración de reglas inválida). El detalle no filtra internals |
+| `503` | Módulo de IA no disponible (falta `OLLAMA_URL` o el servicio no responde) |
+
+El endpoint consume el mismo **cupo de CPU** y la misma **cota de
+validaciones simultáneas** que `POST /validar`: valida el DOCX con el
+mismo motor y cobra ese trabajo. Un documento sin fallos devuelve `200`
+con las listas vacías, sin llamar al LLM. La llamada al LLM no consume
+CPU local (solo espera) y **no retiene el hueco de validación**: el hueco
+se suelta al terminar la validación y la espera al LLM va con su propia
+cota (`MAX_IA_CONCURRENTES`, dos explicaciones simultáneas). Con una
+explicación en curso, `/validar` sigue entrando con normalidad.
+
+Si el módulo de IA no está configurado, el endpoint responde `503` antes
+de validar el archivo: el servicio no está disponible y el archivo no se
+procesa.
 
 **Ejemplo de respuesta (200):**
 
@@ -921,6 +1027,85 @@ encargado, nunca modifica el semáforo ni el reporte de validación.
 ```
 
 ## Changelog
+
+### v1.16.0 (2026-11-30 — resumen en inglés, palabras clave en inglés e índice de contenidos)
+
+**Cambio aditivo**: la ficha de depósito publica tres claves más. Ningún
+campo existente desaparece ni cambia de tipo.
+
+- **Tres capturas nuevas del motor** (`reglas_ficha.yaml`, diseño 17):
+  - `dc.description.abstract.en`: el texto del «Abstract» del DOCX, sin
+    la línea de palabras clave.
+  - `dc.subject.en`: la lista de la línea «Keywords» del Abstract.
+  - `dc.description.tableofcontents`: el índice de contenidos del DOCX,
+    una línea por entrada (título y página).
+
+  El motor las publica en `ficha_deposito.extraidos[]` con la misma forma
+  de las demás (`valor`, `pagina`, `detectado`): si el documento no las
+  trae, viajan con `detectado=false` y `valor=null`.
+- **Nuevo modo de captura `extraccion.modo: indice`**: lee el índice de
+  contenidos del DOCX y publica una línea por entrada. El linter del DSL
+  rechaza un `modo` desconocido y las claves que el modo `indice` ignora.
+- **Userscript 1.3.0**: el formulario oficial de DSpace lleva un selector
+  de idioma por fila (`div.col-xs-2 select`). El rellenador fija el idioma
+  de cada fila (español o inglés) SOLO cuando el selector está vacío: la
+  elección del operador nunca se pisa. El resumen y las palabras clave en
+  español e inglés van en la misma operación de filas: dos operaciones
+  separadas se pisarían entre sí al conciliar las filas sobrantes.
+- **Palabras clave editadas en la pantalla**: el campo es una lista, pero la
+  pantalla lo muestra en un textarea con un valor por línea. Si el operador
+  lo edita, el valor vuelve como texto con saltos de línea (el contrato
+  admite `str | list[str]`); el userscript lo parte por línea y escribe una
+  fila por palabra clave, con su idioma.
+- **SPA**: la pantalla de ficha muestra los tres campos nuevos (índice de
+  contenidos, resumen en inglés y palabras clave en inglés) y los deja
+  editables antes de publicar la ficha.
+
+### v1.15.0 (2026-11-25 — endpoints del asistente de IA y cupo de CPU)
+
+**Cambio aditivo**: se exponen `GET /asistente/estado` y
+`POST /asistente/explicar` (módulo de IA local, opt-in con `OLLAMA_URL`).
+El reporte de `POST /validar` no cambia: la salida de la IA es advisory y
+nunca toca el semáforo ni produce un `RuleResult`.
+
+- `GET /asistente/estado` → `200 {"disponible": bool, "modelo": string}`.
+  Nunca falla: sin `OLLAMA_URL`, con el servicio caído, con una URL
+  malformada o si el servicio no responde en 5 s, responde
+  `disponible=false`.
+- `POST /asistente/explicar` (multipart con `archivo`) → `200` con
+  `explicaciones`, `prioridades` y `modelo`. Un documento sin fallos
+  devuelve las listas vacías sin llamar al LLM.
+
+**Cupo de CPU**: el presupuesto por ventana de la validación sube de `2.0`
+a `5.0` s de CPU (PR #127). El criterio es que una tesis normal entre
+entera: medido con las tesis reales del corpus, una validación consume
+entre 1.5 y 3.8 s de CPU, así que una tesis y dos consecutivas responden
+`200` siempre, y una tercera recibe `429` cuando las dos anteriores
+consumieron más de 5 s (lo normal).
+`POST /asistente/explicar` consume el mismo cupo.
+
+**Cota de validaciones simultáneas**: como máximo dos validaciones
+pesadas a la vez (`MAX_VALIDACIONES_CONCURRENTES`). El cupo se consulta
+antes del trabajo, así que sin esta cota una ráfaga paralela entraba
+entera: medido con las tesis reales, 4 en paralelo consumieron 14.2 s de
+CPU y bloquearon la carga siguiente 102 s. Las peticiones que no caben
+reciben `429` con `Retry-After`.
+
+**El hueco cubre solo el trabajo de CPU**: se toma dentro del hilo que
+valida y se suelta cuando la validación acaba. La espera al LLM de
+`POST /asistente/explicar` y la espera al SMTP de la notificación no
+retienen el hueco; las explicaciones con IA tienen su propia cota
+(`MAX_IA_CONCURRENTES`, dos). Si la tarea se cancela, el hilo sigue
+trabajando y suelta el hueco y cobra su coste al terminar.
+
+**Mensaje 429**: la espera del mensaje coincide con el header
+`Retry-After`, siempre en segundos, con singular o plural según el
+valor. La espera se calcula con la deuda medida, así que no es un valor
+fijo (entre 12 y 31 s con las tesis reales del corpus).
+
+**Detalle del 500**: el mensaje ya no incluye la excepción (puede
+contener rutas del servidor o reglas internas). El diagnóstico completo
+queda en el log del servidor.
 
 ### v1.14.0 (2026-11-16 — confirmación explícita del operador, revisión y dos ventanas)
 
@@ -1266,3 +1451,26 @@ se evaluaran 46.
 - Contrato inicial del endpoint `POST /validar`
 - Modelos Pydantic DTO con campos en español
 - Ejemplos JSON para todos los códigos de respuesta
+
+
+## Configuración local del operador
+
+La pantalla de carga abre **Configuración** en el mismo origen de la API.
+La API exige un cliente y un host locales y la cabecera
+`X-VistoBueno-Configuracion: 1`. Las operaciones de escritura requieren
+además un `Origin` que coincida con el de la aplicación.
+
+| Operación | Comportamiento |
+|---|---|
+| `GET /configuracion` | Devuelve el catálogo `campos` y los estados `firma_lista`, `modelo_listo`, `requiere_recuperacion` y `reinicio_pendiente`. Incluye `vigencias_activas` en segundos. |
+| `POST /configuracion/recuperar` | Respalda el archivo local dañado y restaura los valores predeterminados. Conserva el Modelo B cargado si sigue siendo válido. Si el archivo está sano, deja los ajustes intactos. |
+| `PATCH /configuracion` | Guarda un objeto con nombres de ajustes y valores de texto. Envía `null` para quitar un valor guardado. |
+| `POST /configuracion/modelo-b` | Recibe el Modelo B oficial como `archivo` en un formulario multipart. Verifica todos los campos que el generador debe poder rellenar y guarda una copia local. |
+
+Los valores del entorno tienen prioridad. Los ajustes de vigencia se
+aplican al reiniciar. La vigencia del trámite debe ser al menos igual a
+la del autorrelleno. La dirección de Ollama debe tener un puerto válido
+si especifica uno. El catálogo señala los ajustes de arranque,
+compilación y DSpace REST retirado. Los valores de credenciales siempre
+se omiten en la respuesta. Las cuatro operaciones devuelven el mismo
+catálogo cuando terminan correctamente.

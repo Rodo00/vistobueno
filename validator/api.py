@@ -10,6 +10,8 @@ Uso:
     uvicorn validator.api:app --reload
 """
 
+import asyncio
+import json
 import logging
 import math
 import os
@@ -19,7 +21,8 @@ import tempfile
 import threading
 import time
 import zipfile
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable, Iterator
+from contextlib import contextmanager
 from datetime import datetime
 from functools import cache
 from ipaddress import ip_address
@@ -45,6 +48,7 @@ from starlette.datastructures import Headers
 from starlette.responses import JSONResponse, PlainTextResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from . import configuracion, orcid
 from .api_models import (
     CampoExtraidoFicha,
     CampoManualFicha,
@@ -78,6 +82,8 @@ from .api_models import (
 )
 from .asistente import RespuestaIAInvalida, explicar_y_priorizar
 from .buzon import (
+    TTL_AUTORRELLENO_POR_DEFECTO,
+    TTL_TRAMITE_POR_DEFECTO,
     AutoresNoCoinciden,
     Buzon,
     ConfirmacionInvalida,
@@ -109,6 +115,7 @@ from .engine import build_report, load_ficha_rules, load_rules, validate_docx
 from .extractor import InvalidDocumentError
 from .llm import (
     LLMClient,
+    LLMConfig,
     LLMError,
     LLMNoDisponible,
     estado_ia,
@@ -162,12 +169,15 @@ CAMPOS_EXTRAIDOS_FICHA = (
     "dc.date.issued",
     "escuela",
     "renati.juror",
+    "renati.advisor.orcid",
+    "dc.description.abstract.en",
+    "dc.subject.en",
+    "dc.description.tableofcontents",
 )
 CAMPOS_MANUALES_FICHA = (
     "matricula",
     "renati.author.dni",
     "renati.advisor.dni",
-    "renati.advisor.orcid",
 )
 
 
@@ -358,12 +368,46 @@ VENTANA_PETICIONES_DEFAULT = 60.0
 # RI-01: el presupuesto debe dejar entrar dos tesis normales seguidas.
 # La comprobación es `deuda < presupuesto`: la segunda entra mientras la
 # primera no haya agotado el cupo. Con 5 s hay margen para una tesis real
-# (la revisión integral midió ~3.5 s de trabajo restante tras RI-07) y la
-# ráfaga de documentos patológicos sigue cortada.
+# (medido con las tesis reales del corpus: entre 1.5 y 3.8 s de CPU por
+# validación, según el documento y el estado del proceso) y la ráfaga de
+# documentos patológicos sigue cortada: un documento que consume el
+# máximo (10 s) deja la carga siguiente esperando ~1 minuto.
+#
+# El presupuesto es un límite de TRABAJO por minuto, no un contador de
+# tesis: una tesis siempre entra (la más cara medida cuesta 3.8 s < 5 s)
+# y dos seguidas también. La tercera espera cuando las dos anteriores
+# consumieron más de 5 s en total; si la máquina valida más rápido, entra
+# una tercera.
 PRESUPUESTO_CPU_DEFAULT = 5.0  # segundos de trabajo por ventana
 PRESUPUESTO_CPU_PAPELES_DEFAULT = 1.0  # el papeleo (DOCX/XLSX) pesa más
 COSTE_CPU_MINIMO = 0.01
 COSTE_CPU_MAXIMO = 10.0  # un documento patológico no bloquea media hora
+
+# Cota de validaciones simultáneas (revisión adversarial de RI-01).
+#
+# El cupo de CPU se consulta ANTES del trabajo pesado: el coste real solo
+# se conoce al terminar. Por eso varias peticiones simultáneas pueden
+# entrar todas antes de que la primera cobre su coste, y una ráfaga
+# paralela carga el equipo por encima del presupuesto. Medido con las
+# tesis reales del corpus: 4 tesis en paralelo entraron las cuatro
+# (14.2 s de CPU) y la carga siguiente quedó bloqueada 102 s.
+#
+# Con dos huecos, una ráfaga no pasa de dos validaciones simultáneas
+# (el mismo margen que la política de "dos tesis seguidas"), y las demás
+# reciben 429 con la espera estimada. El hueco cubre SOLO el trabajo de
+# CPU: se toma dentro del hilo que valida y se suelta cuando ese trabajo
+# acaba (ver `_hueco_validacion`).
+MAX_VALIDACIONES_CONCURRENTES = 2
+# La misma cota para el papeleo: generar un DOCX/XLSX también consume CPU
+# y el cupo se consulta antes del trabajo.
+MAX_PAPELES_CONCURRENTES = 2
+# Cota de explicaciones con IA simultáneas. Es SEPARADA de la de
+# validaciones a propósito: `POST /asistente/explicar` valida el DOCX
+# (trabajo pesado, con hueco de validación) y después espera al LLM
+# local, que puede tardar hasta 180 s sin consumir CPU de la API. Si esa
+# espera retuviera un hueco de validación, dos explicaciones en curso
+# dejarían `/validar` sin servicio aunque la máquina estuviera ociosa.
+MAX_IA_CONCURRENTES = 2
 
 
 class LimitadorPeticiones:
@@ -422,7 +466,7 @@ class LimitadorCPU:
 
     - equipo rápido (~60 ms por validación): ~83 seguidas con 5 s;
     - equipo lento (~250 ms por validación): ~20 seguidas;
-    - tesis real (~3.5 s tras RI-07): dos seguidas.
+    - tesis real (~3.8 s medidos tras RI-07): dos seguidas.
 
     La segunda petición entra mientras la primera no agote el cupo; por
     eso el presupuesto se fija por encima del coste de una tesis normal
@@ -434,6 +478,8 @@ class LimitadorCPU:
 
     Attributes:
         _deuda: segundos de trabajo acumulados; se recorta al consultar.
+        _coste_ultimo: último coste medido; estima cuánto tarda una
+            validación en curso (la espera del 429 por saturación).
         _lock: el cupo se consulta desde endpoints concurrentes.
     """
 
@@ -453,6 +499,7 @@ class LimitadorCPU:
         self._ventana = self._ventana_base
         self._tasa = self._presupuesto / self._ventana
         self._deuda = 0.0
+        self._coste_ultimo = 0.0
         self._ultimo = time.monotonic()
         self._lock = threading.Lock()
 
@@ -521,15 +568,32 @@ class LimitadorCPU:
     def registrar_coste(self, segundos: float) -> None:
         """Suma a la deuda el coste real de la operación pesada."""
         with self._lock:
+            self._coste_ultimo = max(segundos, 0.0)
             if self._presupuesto <= 0:
                 return  # cupo desactivado: no hay nada que cobrar
             self._deuda += min(max(segundos, COSTE_CPU_MINIMO), COSTE_CPU_MAXIMO)
+
+    def observar_coste(self, segundos: float) -> None:
+        """Guarda el último coste medido sin cobrarlo.
+
+        Se usa en el modo legacy, donde la deuda por CPU no se cobra: el
+        coste sigue siendo útil para estimar cuánto tarda una validación
+        en curso.
+        """
+        with self._lock:
+            self._coste_ultimo = max(segundos, 0.0)
 
     @property
     def deuda(self) -> float:
         """Deuda acumulada en segundos de CPU (diagnóstico y tests)."""
         with self._lock:
             return self._deuda
+
+    @property
+    def coste_ultimo(self) -> float:
+        """Coste de la última operación medida, en segundos de CPU."""
+        with self._lock:
+            return self._coste_ultimo
 
     @property
     def presupuesto(self) -> float:
@@ -554,6 +618,13 @@ _LIMITADOR_PETICIONES = LimitadorPeticiones()
 _LIMITADOR_CPU_VALIDACION = LimitadorCPU()
 # El papeleo (DOCX/XLSX) pesa más que una validación: menos presupuesto.
 _LIMITADOR_CPU_PAPELES = LimitadorCPU(presupuesto_segundos=PRESUPUESTO_CPU_PAPELES_DEFAULT)
+# Cota de validaciones pesadas simultáneas (ver MAX_VALIDACIONES_CONCURRENTES).
+_SEMAFORO_VALIDACIONES = threading.BoundedSemaphore(MAX_VALIDACIONES_CONCURRENTES)
+_SEMAFORO_PAPELES = threading.BoundedSemaphore(MAX_PAPELES_CONCURRENTES)
+# Cota de explicaciones con IA simultáneas. Es aparte de la de
+# validaciones: una explicación espera al LLM (hasta 180 s) sin consumir
+# CPU de la API, así que no debe retener un hueco de validación.
+_SEMAFORO_IA = threading.BoundedSemaphore(MAX_IA_CONCURRENTES)
 
 
 # ---------------------------------------------------------------------------
@@ -587,6 +658,54 @@ class _MedidorCPU:
             self.segundos += time.thread_time() - inicio
 
 
+@contextmanager
+def _hueco_validacion() -> Iterator[None]:
+    """Cota de validaciones pesadas simultáneas (RI-01).
+
+    Coge uno de los `MAX_VALIDACIONES_CONCURRENTES` huecos. Si no hay
+    hueco, responde 429: el cupo de CPU se consulta antes del trabajo,
+    así que sin esta cota una ráfaga paralela entraría entera.
+
+    El hueco cubre SOLO el trabajo de CPU, no la petición entera:
+
+    - se toma dentro del hilo que valida y se suelta cuando ese trabajo
+      acaba, de modo que una espera externa (el LLM del asistente o el
+      SMTP de la notificación) no retiene el hueco;
+    - si la tarea ASGI se cancela, el hilo sigue trabajando y suelta el
+      hueco al terminar: la máquina no queda con más validaciones
+      simultáneas de las permitidas.
+    """
+    if not _SEMAFORO_VALIDACIONES.acquire(blocking=False):
+        # Hay validaciones en curso: se estima que un hueco se libera
+        # cuando termine la más reciente (el último coste medido).
+        _rechazar_por_limite(max(_LIMITADOR_CPU_VALIDACION.coste_ultimo, 1.0), "validación")
+    try:
+        yield
+    finally:
+        _SEMAFORO_VALIDACIONES.release()
+
+
+def _validar_docx_cotado(
+    medidor: _MedidorCPU,
+    ruta: str,
+    rules_data: dict,
+    ficha_data: dict | None,
+    cobrar: Callable[[float], None],
+) -> list[RuleResult]:
+    """Valida el DOCX en el hilo del pool, con hueco de cota y cobro.
+
+    El hueco y el cobro ocurren DENTRO del hilo: si la tarea ASGI se
+    cancela mientras valida, el hilo sigue, suelta el hueco al terminar
+    y cobra el coste real. Así ni la máquina ni el cupo se quedan sin
+    contabilizar el trabajo que realmente se hizo.
+    """
+    with _hueco_validacion():
+        try:
+            return medidor.medir(validate_docx, ruta, rules_data, ficha_data)
+        finally:
+            cobrar(medidor.segundos)
+
+
 # ---------------------------------------------------------------------------
 # Configuración de los cupos (leída del entorno en cada petición)
 # ---------------------------------------------------------------------------
@@ -600,7 +719,9 @@ def _modo_adaptativo() -> bool:
     fuga vive dentro de `adquirir()` y nadie lo llama (revisión PR #71,
     M1).
     """
-    return "VISTOBUENO_RATE_LIMIT_MAX" not in os.environ
+    return "VISTOBUENO_RATE_LIMIT_MAX" not in os.environ and not configuracion.valor(
+        "VISTOBUENO_RATE_LIMIT_MAX"
+    )
 
 
 def _ventana_peticiones() -> float | None:
@@ -610,8 +731,8 @@ def _ventana_peticiones() -> float | None:
     defecto del limitador. Rige en los dos modos: el legacy por IP y el
     adaptativo por CPU (revisión PR #71, M2).
     """
-    bruto = os.environ.get("VISTOBUENO_RATE_LIMIT_VENTANA_SEG")
-    if bruto is None:
+    bruto = configuracion.valor("VISTOBUENO_RATE_LIMIT_VENTANA_SEG")
+    if not bruto:
         return None
     try:
         return max(float(bruto), 0.1)
@@ -627,8 +748,8 @@ def _presupuesto_cpu(nombre_var: str, defecto: float) -> float | None:
     emergencia para el operador que necesita papelar sin cortes
     (revisión PR #71, M3).
     """
-    bruto = os.environ.get(nombre_var)
-    if bruto is None:
+    bruto = configuracion.valor(nombre_var)
+    if not bruto:
         return None
     try:
         return max(float(bruto), 0.0)
@@ -644,7 +765,9 @@ def _config_limite_peticiones() -> tuple[int, float]:
         desactiva el límite.
     """
     try:
-        maximo = int(os.environ.get("VISTOBUENO_RATE_LIMIT_MAX", MAXIMO_PETICIONES_DEFAULT))
+        maximo = int(
+            configuracion.valor("VISTOBUENO_RATE_LIMIT_MAX", str(MAXIMO_PETICIONES_DEFAULT))
+        )
     except ValueError:
         maximo = MAXIMO_PETICIONES_DEFAULT
     ventana = _ventana_peticiones()
@@ -656,58 +779,106 @@ def _rechazar_por_limite(reintentar: float, recurso: str) -> None:
 
     `Retry-After` sigue el estándar HTTP: segundos, redondeados hacia
     arriba para no reintentar antes de que el cupo libere espacio. El
-    mensaje usa la misma espera que el header; cambia a minutos cuando
-    la espera llega a 60 s.
+    mensaje dice EXACTAMENTE la misma espera, también en segundos: si el
+    mensaje lo redondeara a minutos, el cliente vería dos esperas
+    distintas para el mismo rechazo.
     """
     espera = max(1, math.ceil(reintentar))
-    if espera < 60:
-        unidad = "segundo" if espera == 1 else "segundos"
-        wait_msg = f"Espera {espera} {unidad} antes de reintentar."
-    else:
-        minutos = math.ceil(espera / 60)
-        unidad = "minuto" if minutos == 1 else "minutos"
-        wait_msg = f"Espera {minutos} {unidad} antes de reintentar."
+    unidad = "segundo" if espera == 1 else "segundos"
     raise HTTPException(
         status_code=429,
         headers={"Retry-After": str(espera)},
-        detail=(f"Demasiadas peticiones de {recurso} seguidas. {wait_msg}"),
+        detail=(
+            f"Demasiadas peticiones de {recurso} seguidas. "
+            f"Espera {espera} {unidad} antes de reintentar."
+        ),
     )
 
 
-async def limitar_validaciones(request: Request) -> None:
-    """Dependency de POST /validar: corta los abusos de CPU con 429.
+def _comprobar_cupo_validacion(request: Request) -> None:
+    """Cupo de validaciones: ventana fija por IP o presupuesto de CPU.
 
-    Si `VISTOBUENO_RATE_LIMIT_MAX` está definido se usa la ventana fija
-    por IP (comportamiento previo; `0` la desactiva). Si no, se usa el
-    cupo adaptativo por CPU, que se ajusta a la velocidad del equipo.
+    Lanza 429 si la petición no entra. En el modo adaptativo el cupo
+    consulta la deuda de CPU acumulada, que refleja el trabajo real
+    medido de las validaciones anteriores.
     """
     if not _modo_adaptativo():
         maximo, ventana = _config_limite_peticiones()
-        if maximo <= 0:
-            return
-        ip = request.client.host if request.client else "desconocido"
-        permitido, reintentar = _LIMITADOR_PETICIONES.registrar(ip, maximo, ventana)
+        if maximo > 0:
+            ip = request.client.host if request.client else "desconocido"
+            permitido, reintentar = _LIMITADOR_PETICIONES.registrar(ip, maximo, ventana)
+            if not permitido:
+                _rechazar_por_limite(reintentar, "validación")
+    else:
+        _LIMITADOR_CPU_VALIDACION.ajustar(
+            presupuesto_segundos=_presupuesto_cpu(
+                "VISTOBUENO_RATE_LIMIT_CPU_SEG", PRESUPUESTO_CPU_DEFAULT
+            ),
+            ventana_segundos=_ventana_peticiones(),
+        )
+        permitido, reintentar = _LIMITADOR_CPU_VALIDACION.adquirir()
         if not permitido:
             _rechazar_por_limite(reintentar, "validación")
-        return
-    _LIMITADOR_CPU_VALIDACION.ajustar(
-        presupuesto_segundos=_presupuesto_cpu(
-            "VISTOBUENO_RATE_LIMIT_CPU_SEG", PRESUPUESTO_CPU_DEFAULT
-        ),
-        ventana_segundos=_ventana_peticiones(),
-    )
-    permitido, reintentar = _LIMITADOR_CPU_VALIDACION.adquirir()
-    if not permitido:
-        _rechazar_por_limite(reintentar, "validación")
 
 
-async def limitar_papeleo() -> None:
+async def limitar_validaciones(request: Request) -> AsyncIterator[None]:
+    """Dependency de POST /validar: corta los abusos.
+
+    Dos controles, ambos con 429:
+
+    - **Cupo**: si `VISTOBUENO_RATE_LIMIT_MAX` está definido se usa la
+      ventana fija por IP (comportamiento previo; `0` la desactiva). Si
+      no, se usa el cupo adaptativo por CPU, que se ajusta a la
+      velocidad del equipo.
+    - **Cota de simultaneidad**: como máximo
+      `MAX_VALIDACIONES_CONCURRENTES` validaciones pesadas a la vez. El
+      cupo de CPU se consulta antes del trabajo, así que sin esta cota
+      una ráfaga paralela entraría entera y cargaría el equipo por
+      encima del presupuesto.
+
+    El hueco de la cota se toma dentro del hilo que valida
+    (`_hueco_validacion`) y cubre solo el trabajo de CPU: la notificación
+    por correo, que espera al SMTP, no lo retiene.
+    """
+    _comprobar_cupo_validacion(request)
+    yield
+
+
+async def limitar_ia(request: Request) -> AsyncIterator[None]:
+    """Dependency de POST /asistente/explicar: cupo y cota de IA.
+
+    El endpoint valida el DOCX (trabajo pesado: toma un hueco de la cota
+    de validaciones) y después espera al LLM local, que puede tardar
+    hasta 180 s sin consumir CPU de la API. Por eso la cota de llamadas
+    IA es SEPARADA: si la espera al LLM retuviera un hueco de
+    validación, dos explicaciones en curso dejarían `/validar` sin
+    servicio aunque la máquina estuviera ociosa.
+
+    El cupo de CPU sí se consulta: la validación del asistente consume
+    CPU de la API y se cobra al mismo presupuesto que `/validar`.
+    """
+    _comprobar_cupo_validacion(request)
+    if not _SEMAFORO_IA.acquire(blocking=False):
+        # Las explicaciones en curso tardan como máximo el plazo del
+        # cliente LLM: esa es la espera estimada hasta que haya hueco.
+        _rechazar_por_limite(_timeout_ia_segundos(), "explicación con IA")
+    try:
+        yield
+    finally:
+        _SEMAFORO_IA.release()
+
+
+async def limitar_papeleo() -> AsyncIterator[None]:
     """Dependency de /constancia y /fila-registro: cupo adaptativo por CPU.
 
     El presupuesto se lee del entorno en cada petición:
     `VISTOBUENO_RATE_LIMIT_PAPELES_CPU_SEG` lo sube y `0` lo desactiva.
     Es la salida de emergencia para el operador que necesita papelar
     sin cortes (revisión PR #71, M3).
+
+    Además hay una cota de papeleo simultáneo (misma razón que la de
+    las validaciones): el cupo se consulta antes de generar el
+    documento, así que sin la cota una ráfaga paralela entraría entera.
     """
     _LIMITADOR_CPU_PAPELES.ajustar(
         presupuesto_segundos=_presupuesto_cpu(
@@ -718,6 +889,12 @@ async def limitar_papeleo() -> None:
     permitido, reintentar = _LIMITADOR_CPU_PAPELES.adquirir()
     if not permitido:
         _rechazar_por_limite(reintentar, "documentos")
+    if not _SEMAFORO_PAPELES.acquire(blocking=False):
+        _rechazar_por_limite(max(_LIMITADOR_CPU_PAPELES.coste_ultimo, 1.0), "documentos")
+    try:
+        yield
+    finally:
+        _SEMAFORO_PAPELES.release()
 
 
 def _cobrar_coste_validacion(segundos: float) -> None:
@@ -732,6 +909,9 @@ def _cobrar_coste_validacion(segundos: float) -> None:
     if _modo_adaptativo():
         _LIMITADOR_CPU_VALIDACION.registrar_coste(segundos)
     else:
+        # El coste no se cobra, pero se guarda: sirve para estimar cuánto
+        # tarda una validación en curso (la espera del 429 por saturación).
+        _LIMITADOR_CPU_VALIDACION.observar_coste(segundos)
         _LIMITADOR_CPU_VALIDACION.fugar()
 
 
@@ -884,6 +1064,9 @@ def _ficha_desde_reporte(reporte: dict) -> FichaDeposito:
     for campo in CAMPOS_EXTRAIDOS_FICHA:
         dato = datos_motor.get(campo) or {}
         valor = dato.get("valor")
+        if campo == "renati.advisor.orcid":
+            candidato = orcid.extraer(valor) if isinstance(valor, str) else None
+            valor = candidato if candidato and orcid.checksum_valido(candidato) else None
         detectado = (
             bool(dato.get("detectado")) and _valor_utilizable(valor) and _forma_valida(campo, valor)
         )
@@ -984,7 +1167,7 @@ def _validar_correo(correo: str | None) -> str | None:
 app = FastAPI(
     title="VistoBueno API",
     description="API de validación automática de formato de tesis — UNT FECyC",
-    version="1.15.0",
+    version="1.16.0",
 )
 # DNS rebinding: se valida el header Host antes de cualquier endpoint.
 app.add_middleware(MiddlewareHostConfiable)
@@ -1034,6 +1217,7 @@ async def _guardar_docx_temporal(archivo: UploadFile) -> tuple[str, int]:
 
     # Leer a lo sumo TAMANO_MAXIMO_BYTES + 1: evita cargar en memoria un
     # upload arbitrariamente grande antes de validar el tamaño.
+    # Nota: por eso el 413 no reporta el tamaño exacto recibido.
     try:
         contenido = await archivo.read(TAMANO_MAXIMO_BYTES + 1)
     except Exception as e:
@@ -1232,14 +1416,23 @@ async def validar(
         medidor = _MedidorCPU()
         try:
             resultados_motor = await run_in_threadpool(
-                medidor.medir, validate_docx, tmp_path, rules_data, _get_ficha_rules()
+                _validar_docx_cotado,
+                medidor,
+                tmp_path,
+                rules_data,
+                _get_ficha_rules(),
+                _cobrar_coste_validacion,
             )
         except DSLValidationError as e:
             # Reglas rotas = error de configuración del servidor, no del
-            # documento del estudiante.
+            # documento del estudiante. El detalle del YAML no se devuelve:
+            # queda en el log del servidor.
+            logging.getLogger(__name__).exception(
+                "Configuración de reglas inválida en POST /validar"
+            )
             raise HTTPException(
                 status_code=500,
-                detail=f"Error interno del validador: configuración de reglas inválida: {e}",
+                detail="Error interno del validador: configuración de reglas inválida.",
             ) from e
         except InvalidDocumentError as e:
             # El paquete es un ZIP, pero su XML no representa un documento
@@ -1258,11 +1451,6 @@ async def validar(
                     "No se pudo procesar el archivo DOCX: archivo corrupto o no es un DOCX válido."
                 ),
             ) from e
-        finally:
-            # El cupo adaptativo descuenta el TRABAJO real (CPU del hilo
-            # que validó), no la latencia: con peticiones concurrentes, la
-            # espera del GIL no es trabajo (revisión PR #71, B1).
-            _cobrar_coste_validacion(medidor.segundos)
 
         reporte = build_report(resultados_motor)
 
@@ -1350,9 +1538,12 @@ async def validar(
     except HTTPException:
         raise
     except Exception as e:
+        # El detalle del 500 no incluye la excepción: puede llevar rutas
+        # del servidor o reglas internas. El diagnóstico va al log.
+        logging.getLogger(__name__).exception("Error interno en POST /validar")
         raise HTTPException(
             status_code=500,
-            detail=f"Error interno del validador: {type(e).__name__}: {e}",
+            detail="Error interno del validador. Revisa el log del servidor.",
         ) from e
     finally:
         if tmp_path:
@@ -1368,26 +1559,22 @@ async def validar(
 # Es la única pieza de estado del servidor: ver docs/CONTRATO_API.md.
 def _ttl_desde_entorno(nombre: str, defecto: float) -> float:
     """Lee un TTL positivo del entorno; un valor inválido no tumba la API."""
-    bruto = (os.environ.get(nombre) or "").strip()
+    bruto = configuracion.valor(nombre).strip()
     if not bruto:
         return defecto
-    try:
-        valor = float(bruto)
-    except ValueError:
+    valor = configuracion.duracion_positiva(bruto)
+    if valor is None:
         logging.getLogger(__name__).warning(
-            "%s='%s' no es un número; se usa %.0f segundos.", nombre, bruto, defecto
-        )
-        return defecto
-    if valor <= 0:
-        logging.getLogger(__name__).warning(
-            "%s=%.0f no es positivo; se usa %.0f segundos.", nombre, valor, defecto
+            "%s no es una duración positiva y finita. Se usa %.0f segundos.", nombre, defecto
         )
         return defecto
     return valor
 
 
-TTL_AUTORRELLENO_SEG = _ttl_desde_entorno("VISTOBUENO_TTL_AUTORRELLENO_SEG", 3600.0)
-TTL_TRAMITE_SEG = _ttl_desde_entorno("VISTOBUENO_TTL_TRAMITE_SEG", 86400.0)
+TTL_AUTORRELLENO_SEG = _ttl_desde_entorno(
+    configuracion.TTL_AUTORRELLENO, TTL_AUTORRELLENO_POR_DEFECTO
+)
+TTL_TRAMITE_SEG = _ttl_desde_entorno(configuracion.TTL_TRAMITE, TTL_TRAMITE_POR_DEFECTO)
 _BUZON = Buzon(
     ttl_autorelleno_segundos=TTL_AUTORRELLENO_SEG,
     ttl_tramite_segundos=TTL_TRAMITE_SEG,
@@ -1708,13 +1895,15 @@ PLANTILLA_CONSTANCIA_POR_DEFECTO = (
 def _ruta_plantilla_constancia() -> Path:
     """Ruta de la plantilla del Modelo B (configurable por entorno)."""
     return Path(
-        os.environ.get("VISTOBUENO_PLANTILLA_CONSTANCIA", str(PLANTILLA_CONSTANCIA_POR_DEFECTO))
+        configuracion.valor(
+            "VISTOBUENO_PLANTILLA_CONSTANCIA", str(PLANTILLA_CONSTANCIA_POR_DEFECTO)
+        )
     )
 
 
 def _firma_operador() -> str:
     """Firma del responsable (columna FIRMA del registro), por entorno."""
-    return os.environ.get("VISTOBUENO_FIRMA", "").strip()
+    return configuracion.firma()
 
 
 def _verificar_tramite_depositado(solicitud: FilaRegistroRequest) -> EstadoTramite:
@@ -1936,7 +2125,18 @@ async def descargar_constancia(
             medidor.medir, llenar_constancia, _ruta_plantilla_constancia(), objetivo
         )
     except ErrorConfiguracionConstancia as e:
-        raise HTTPException(status_code=500, detail=str(e)) from e
+        # La ruta de la plantilla es una ruta del servidor: no se
+        # devuelve en la respuesta (queda en el log del servidor). El
+        # detalle dice qué hacer, no dónde está el archivo.
+        logging.getLogger(__name__).error("Configuración de la constancia inválida: %s", e)
+        raise HTTPException(
+            status_code=500,
+            detail=(
+                "Error de configuración de la constancia: la plantilla del Modelo B no está "
+                "disponible o no es un DOCX válido (revise VISTOBUENO_PLANTILLA_CONSTANCIA "
+                "y la carpeta recursos/)."
+            ),
+        ) from e
     finally:
         # CPU real del hilo que generó el documento, no la latencia
         # (revisión PR #71, B1).
@@ -2028,12 +2228,31 @@ async def generar_fila_registro(
 # Es opt-in con `OLLAMA_URL`; sin ella, `estado` responde `disponible=false`
 # y `explicar` responde 503.
 
+# La sonda de disponibilidad no debe colgar la SPA: si el servicio acepta
+# la conexión pero no responde, se corta la espera y se informa como no
+# disponible. El plazo del cliente LLM (`OLLAMA_TIMEOUT`, 180 s por
+# defecto) es demasiado largo para un botón que consulta el estado.
+TIEMPO_MAX_ESTADO_IA_S = 5.0
+
+
+def _timeout_ia_segundos() -> float:
+    """Plazo de espera del cliente LLM, en segundos.
+
+    Es la espera estimada hasta que una explicación en curso libera su
+    hueco de la cota de IA (`OLLAMA_TIMEOUT`, 180 s por defecto).
+    """
+    return max(1.0, LLMConfig.desde_entorno().timeout_s)
+
 
 def obtener_cliente_ia() -> LLMClient:
     """Devuelve el cliente LLM para los endpoints de IA.
 
     Inyectable en tests con
     `app.dependency_overrides[obtener_cliente_ia] = lambda: StubLLM(...)`.
+
+    Solo lo usa `POST /asistente/explicar`: `GET /asistente/estado` llama
+    a `estado_ia()`, que ya sabe devolver `disponible=false` cuando el
+    módulo no está configurado.
     """
     return get_llm_client()
 
@@ -2055,7 +2274,18 @@ def obtener_cliente_ia() -> LLMClient:
 )
 async def estado_asistente() -> EstadoAsistenteAPI:
     """GET /asistente/estado — estado del módulo de IA (nunca 503)."""
-    estado = await estado_ia()
+    try:
+        estado = await asyncio.wait_for(estado_ia(), timeout=TIEMPO_MAX_ESTADO_IA_S)
+    except TimeoutError:
+        # Un servicio que acepta la conexión pero no responde no puede
+        # colgar la SPA: se informa como no disponible.
+        return EstadoAsistenteAPI(disponible=False, modelo="")
+    except Exception:
+        # El contrato de este endpoint es "siempre 200": una URL mal
+        # configurada (por ejemplo, `http://[::1`) no puede tumbar la
+        # sonda. El error queda en el log del servidor.
+        logging.getLogger(__name__).exception("La sonda del asistente falló")
+        return EstadoAsistenteAPI(disponible=False, modelo="")
     return EstadoAsistenteAPI(
         disponible=bool(estado["disponible"]),
         modelo=str(estado["modelo"]),
@@ -2082,9 +2312,10 @@ async def estado_asistente() -> EstadoAsistenteAPI:
             "description": "Archivo corrupto, no es DOCX válido o respuesta de IA no interpretable"
         },
         429: {"description": "Demasiadas peticiones de validación seguidas"},
+        500: {"description": "Error interno del validador (configuración de reglas inválida)"},
         503: {"description": "Módulo de IA no disponible (falta OLLAMA_URL o servicio caído)"},
     },
-    dependencies=[Depends(verificar_acceso_local), Depends(limitar_validaciones)],
+    dependencies=[Depends(verificar_acceso_local), Depends(limitar_ia)],
 )
 async def explicar_asistente(
     archivo: UploadFile = File(...),  # noqa: B008
@@ -2099,12 +2330,20 @@ async def explicar_asistente(
         medidor = _MedidorCPU()
         try:
             resultados_motor = await run_in_threadpool(
-                medidor.medir, validate_docx, tmp_path, _get_rules(), _get_ficha_rules()
+                _validar_docx_cotado,
+                medidor,
+                tmp_path,
+                _get_rules(),
+                _get_ficha_rules(),
+                _cobrar_coste_validacion,
             )
         except DSLValidationError as e:
+            logging.getLogger(__name__).exception(
+                "Configuración de reglas inválida en POST /asistente/explicar"
+            )
             raise HTTPException(
                 status_code=500,
-                detail=f"Error interno del validador: configuración de reglas inválida: {e}",
+                detail="Error interno del validador: configuración de reglas inválida.",
             ) from e
         except InvalidDocumentError as e:
             raise HTTPException(
@@ -2118,8 +2357,6 @@ async def explicar_asistente(
                     "No se pudo procesar el archivo DOCX: archivo corrupto o no es un DOCX válido."
                 ),
             ) from e
-        finally:
-            _cobrar_coste_validacion(medidor.segundos)
 
         # Tipo documental efectivo: el inferido manda; si no hubo inferencia,
         # se usa el declarado. La IA lo recibe como contexto, nunca lo cambia.
@@ -2173,6 +2410,104 @@ async def explicar_asistente(
 # ---------------------------------------------------------------------------
 
 FRONTEND_DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"
+
+
+async def _acceso_configuracion(request: Request) -> None:
+    peer = request.client.host if request.client else None
+    host = request.headers.get("host", "")
+    origin = request.headers.get("origin")
+    mismo_origen = f"{request.url.scheme}://{host}"
+    if (
+        not _es_loopback(peer)
+        or not _es_loopback(_host_sin_puerto(host))
+        or request.headers.get("X-VistoBueno-Configuracion") != "1"
+        or (origin != mismo_origen and (origin is not None or request.method != "GET"))
+    ):
+        raise HTTPException(status_code=403, detail="Abra la configuración desde VistoBueno local.")
+
+
+async def _estado_configuracion() -> JSONResponse:
+    try:
+        data = await run_in_threadpool(
+            configuracion.estado,
+            TTL_AUTORRELLENO_SEG,
+            max(TTL_AUTORRELLENO_SEG, TTL_TRAMITE_SEG),
+        )
+    except OSError, ValueError:
+        raise HTTPException(
+            status_code=500, detail="No se pudo leer recursos/configuracion.local.json."
+        ) from None
+    return JSONResponse(data, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/configuracion", dependencies=[Depends(_acceso_configuracion)])
+async def leer_configuracion() -> JSONResponse:
+    """Lista los ajustes y el estado de la constancia sin revelar credenciales."""
+    return await _estado_configuracion()
+
+
+@app.post("/configuracion/recuperar", dependencies=[Depends(_acceso_configuracion)])
+async def recuperar_configuracion() -> JSONResponse:
+    """Respalda una configuración dañada y restaura los valores locales."""
+    try:
+        await run_in_threadpool(configuracion.recuperar)
+    except OSError:
+        raise HTTPException(
+            status_code=500, detail="No se pudo respaldar o recuperar la configuración local."
+        ) from None
+    return await _estado_configuracion()
+
+
+@app.patch("/configuracion", dependencies=[Depends(_acceso_configuracion)])
+async def cambiar_configuracion(request: Request) -> JSONResponse:
+    """Guarda los valores modificados. Un valor nulo restaura el valor local."""
+    body = bytearray()
+    async for piece in request.stream():
+        if len(body) + len(piece) > 64 * 1024:
+            raise HTTPException(status_code=413, detail="La configuración es demasiado grande.")
+        body.extend(piece)
+    try:
+        data = json.loads(body)
+    except ValueError, UnicodeError:
+        data = None
+    if not isinstance(data, dict) or any(
+        value is not None and not isinstance(value, str) for value in data.values()
+    ):
+        raise HTTPException(status_code=422, detail="Los ajustes deben ser textos o valores nulos.")
+    try:
+        await run_in_threadpool(configuracion.guardar, data)
+    except configuracion.ConfiguracionInvalida:
+        raise HTTPException(
+            status_code=409,
+            detail="La configuración está dañada. Vuelva a abrir la pantalla para recuperarla.",
+        ) from None
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from None
+    except OSError:
+        raise HTTPException(
+            status_code=500, detail="No se pudo guardar la configuración."
+        ) from None
+    return await _estado_configuracion()
+
+
+@app.post("/configuracion/modelo-b", dependencies=[Depends(_acceso_configuracion)])
+async def cargar_modelo_b(archivo: UploadFile = File(...)) -> JSONResponse:
+    """Guarda la copia oficial del Modelo B para uso local."""
+    ruta, _ = await _guardar_docx_temporal(archivo)
+    try:
+        await run_in_threadpool(configuracion.guardar_modelo, Path(ruta))
+    except configuracion.ConfiguracionInvalida:
+        raise HTTPException(
+            status_code=409,
+            detail="La configuración está dañada. Vuelva a abrir la pantalla para recuperarla.",
+        ) from None
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from None
+    except OSError:
+        raise HTTPException(status_code=500, detail="No se pudo guardar el Modelo B.") from None
+    finally:
+        Path(ruta).unlink(missing_ok=True)
+    return await _estado_configuracion()
 
 
 def _montar_spa(app: FastAPI, dist_dir: Path = FRONTEND_DIST) -> bool:

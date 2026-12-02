@@ -21,9 +21,18 @@ const VBMapeador = (() => {
 	}
 
 	function comoLista(valor) {
+		// Una lista de valores (palabras clave) puede llegar como TEXTO con
+		// saltos de línea: la pantalla de ficha muestra un valor por línea y
+		// el operador lo edita en un textarea, así que el valor vuelve como
+		// string. Sin partirlo, las dos palabras clave irían a una sola fila
+		// del formulario oficial.
 		if (valor === null || valor === undefined) return [];
 		if (Array.isArray(valor)) return valor.filter((v) => typeof v === "string" && v.trim());
-		return typeof valor === "string" && valor.trim() ? [valor] : [];
+		if (typeof valor !== "string") return [];
+		return valor
+			.split("\n")
+			.map((v) => v.trim())
+			.filter(Boolean);
 	}
 
 	function listaPosicional(valor) {
@@ -36,6 +45,26 @@ const VBMapeador = (() => {
 		return typeof valor === "string" && valor.trim() ? [valor.trim()] : [];
 	}
 
+	function normalizarOrcid(valor) {
+		if (typeof valor !== "string") return null;
+		const texto = valor.trim().replace(/^https?:\/\/(?:www\.)?orcid\.org\/([^/]+)\/?$/i, "$1");
+		if (!/^(?:\d{15}[\dX]|\d{4}-\d{4}-\d{4}-\d{3}[\dX])$/i.test(texto)) return null;
+		return texto.replace(/-/g, "").toUpperCase().match(/.{4}/g).join("-");
+	}
+
+	function checksumOrcidValido(orcid) {
+		if (!orcid) return false;
+		const digitos = String(orcid).replace(/-/g, "").toUpperCase();
+		if (digitos.length !== 16 || !/^\d{15}[\dX]$/.test(digitos)) return false;
+		let total = 0;
+		for (let i = 0; i < 15; i++) {
+			total = (total + parseInt(digitos[i], 10)) * 2;
+		}
+		const resto = (12 - (total % 11)) % 11;
+		const esperado = resto === 10 ? "X" : String(resto);
+		return digitos[15] === esperado;
+	}
+
 	function construirPlan(ficha, selectores) {
 		// Cada operación es independiente: si falta el dato, la operación
 		// se omite y queda en el resumen (el toast lo muestra; el
@@ -45,6 +74,7 @@ const VBMapeador = (() => {
 		// campo falló (US-15).
 		const operaciones = [];
 		const omitidos = [];
+		const avisos = [];
 		const problemas = [];
 
 		const titulo = valorExtraido(ficha, "dc.title");
@@ -54,6 +84,7 @@ const VBMapeador = (() => {
 				campo: "título",
 				selector: selectores.titulo,
 				valor: titulo.trim(),
+				idioma: "spa",
 			});
 		} else {
 			omitidos.push("título");
@@ -102,27 +133,70 @@ const VBMapeador = (() => {
 		}
 
 		const resumen = valorExtraido(ficha, "dc.description.abstract");
+		const resumenEn = valorExtraido(ficha, "dc.description.abstract.en");
+		const resumenVals = [];
+		const resumenIdiomas = [];
 		if (typeof resumen === "string" && resumen.trim()) {
+			resumenVals.push(resumen.trim());
+			resumenIdiomas.push("spa");
+		}
+		if (typeof resumenEn === "string" && resumenEn.trim()) {
+			resumenVals.push(resumenEn.trim());
+			resumenIdiomas.push("eng");
+		}
+		if (resumenVals.length) {
 			operaciones.push({
 				tipo: "filas",
 				campo: "resumen",
 				selector: selectores.resumen,
-				valores: [resumen.trim()],
+				valores: resumenVals,
+				idiomas: resumenIdiomas,
 			});
 		} else {
 			omitidos.push("resumen");
 		}
 
+		// Palabras clave: el campo es repetible y CADA fila lleva su idioma
+		// (el formulario oficial tiene un selector de idioma por fila). Las
+		// palabras en español y en inglés van en la MISMA operación: si
+		// fueran dos, la segunda borraría las filas que escribió la primera
+		// (la conciliación de filas quita las sobrantes).
 		const palabras = comoLista(valorExtraido(ficha, "dc.subject"));
-		if (palabras.length) {
+		const palabrasEn = comoLista(valorExtraido(ficha, "dc.subject.en"));
+		const palabrasVals = palabras.concat(palabrasEn);
+		if (palabrasVals.length) {
 			operaciones.push({
 				tipo: "filas",
 				campo: "palabras clave",
 				selector: selectores.palabrasClave,
-				valores: palabras,
+				valores: palabrasVals,
+				idiomas: palabras
+					.map(function () {
+						return "spa";
+					})
+					.concat(
+						palabrasEn.map(function () {
+							return "eng";
+						})
+					),
 			});
 		} else {
 			omitidos.push("palabras clave");
+		}
+
+		// Índice de contenidos: campo NO repetible del formulario oficial
+		// (un solo textarea). El valor son varias líneas (una por entrada).
+		const indice = valorExtraido(ficha, "dc.description.tableofcontents");
+		if (typeof indice === "string" && indice.trim()) {
+			operaciones.push({
+				tipo: "texto",
+				campo: "índice de contenidos",
+				selector: selectores.indice,
+				valor: indice.trim(),
+				idioma: "spa",
+			});
+		} else {
+			omitidos.push("índice de contenidos");
 		}
 
 		// Solo el AÑO del campo de fecha: día y mes son widgets de solo
@@ -196,14 +270,38 @@ const VBMapeador = (() => {
 			});
 		}
 
-		const orcid = comoLista(valorManual(ficha, "renati.advisor.orcid"))[0];
-		if (orcid) {
-			operaciones.push({
-				tipo: "texto",
-				campo: "ORCID del asesor",
-				selector: selectores.orcidAsesor,
-				valor: orcid,
-			});
+		// Presencia en `extraidos` manda aunque el valor sea null o cadena
+		// vacía (borrado explícito del operador): en ese caso NO se consulta
+		// `manuales`, para que un valor legado no reaparezca. Solo si la
+		// clave no existe en `extraidos` se usa el valor legado.
+		let orcidCrudo = null;
+		let presenteEnExtraidos = false;
+		if (ficha && Array.isArray(ficha.extraidos)) {
+			const item = ficha.extraidos.find((e) => e && e.campo === "renati.advisor.orcid");
+			if (item) {
+				presenteEnExtraidos = true;
+				orcidCrudo = item.valor;
+			}
+		}
+		if (!presenteEnExtraidos) {
+			orcidCrudo = comoLista(valorManual(ficha, "renati.advisor.orcid"))[0];
+		}
+		// Normalización: acepta ORCID desnudo con o sin guiones y la URL
+		// oficial, y lo deja en dddd-dddd-dddd-dddd. Cadena vacía o solo
+		// espacios se trata como borrado (no se rellena ni se valida).
+		const orcidNormalizado = normalizarOrcid(orcidCrudo);
+		if (orcidCrudo !== null && orcidCrudo !== undefined && String(orcidCrudo).trim() !== "") {
+			if (orcidNormalizado && checksumOrcidValido(orcidNormalizado)) {
+				operaciones.push({
+					tipo: "texto",
+					campo: "ORCID del asesor",
+					selector: selectores.orcidAsesor,
+					valor: orcidNormalizado,
+				});
+			} else {
+				avisos.push("ORCID del asesor: formato o dígito de control inválido; se omite el relleno");
+				omitidos.push("ORCID del asesor");
+			}
 		}
 
 		// Fix del bug dc.rights: SIEMPRE se intenta (el default del
@@ -218,7 +316,7 @@ const VBMapeador = (() => {
 			texto: ACCESO_ABIERTO,
 		});
 
-		return { operaciones, omitidos: omitidos, problemas: problemas };
+		return { operaciones, omitidos: omitidos, problemas: problemas, avisos: avisos };
 	}
 
 	return {

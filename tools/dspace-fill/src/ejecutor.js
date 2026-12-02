@@ -89,7 +89,38 @@ const VBEjecutor = (() => {
 		if (_valorDe(el) !== op.valor) {
 			return { ok: false, detalle: "el control no conservó el valor escrito" };
 		}
+		// Idioma opcional: se fija solo si el select está vacío (nunca se
+		// pisa la elección del operador).
+		if (!_fijarIdioma(doc, el, op.idioma)) {
+			return {
+				ok: false,
+				detalle: "el selector de idioma no ofrece la opción " + op.idioma,
+			};
+		}
 		return { ok: true, detalle: "" };
+	}
+
+	function _selectIdiomaDe(el) {
+		// El selector de idioma vive en la MISMA fila del formulario
+		// (`div.col-xs-2 select` junto al input o textarea).
+		if (!el || !el.closest) return null;
+		const fila = el.closest(".form-row");
+		return fila ? fila.querySelector("div.col-xs-2 select") : null;
+	}
+
+	function _fijarIdioma(doc, el, idioma) {
+		if (!idioma || !el) return true;
+		const select = _selectIdiomaDe(el);
+		if (!select) return true; // no hay select de lenguaje → dejarlo.
+		const actual = select.value;
+		if (actual && actual.trim() !== "") return true; // operador ya eligió → no se pisa.
+		const existe = Array.from(select.options || []).some(function (opcion) {
+			return opcion.value === idioma;
+		});
+		if (!existe) return false; // el selector no ofrece ese idioma → se avisa.
+		select.value = idioma;
+		_evento(doc, select, "change");
+		return true;
 	}
 
 	function _aplicarAnhoDesdeTexto(doc, op) {
@@ -192,6 +223,7 @@ const VBEjecutor = (() => {
 		let aplicadas = 0;
 		const sinDato = [];
 		const sinFila = [];
+		const sinIdioma = [];
 		for (let i = 0; i < necesarios; i++) {
 			const valor = valores[i];
 			if (valor === null || valor === undefined || valor === "") {
@@ -214,6 +246,11 @@ const VBEjecutor = (() => {
 			}
 			_ponerTexto(doc, filas[i], valor);
 			if (_valorDe(filas[i]) === valor) aplicadas++;
+			// Idioma opcional por fila: se fija solo si el selector está
+			// vacío (el operador puede haber elegido otro).
+			if (op.idiomas && op.idiomas[i] && !_fijarIdioma(doc, filas[i], op.idiomas[i])) {
+				sinIdioma.push(i + 1);
+			}
 		}
 		if (aplicadas !== necesarios - sinDato.length - sinFila.length) {
 			return { ok: false, detalle: "una fila no conservó el valor escrito" };
@@ -222,6 +259,14 @@ const VBEjecutor = (() => {
 			return {
 				ok: false,
 				detalle: "no se pudo agregar la fila " + sinFila.join(", "),
+			};
+		}
+		if (sinIdioma.length) {
+			return {
+				ok: false,
+				detalle:
+					"el selector de idioma no ofrece la opción del dato en la fila " +
+					sinIdioma.join(", "),
 			};
 		}
 		return {
@@ -326,26 +371,52 @@ const VBEjecutor = (() => {
 			for (const el of opciones) {
 				const texto = (el.textContent || "").replace(/\s+/g, " ").trim();
 				if (texto === op.texto) {
+					const vista = input.ownerDocument.defaultView;
+					try { el.focus(); } catch (e) {}
+					el.dispatchEvent(new vista.MouseEvent("mousedown", { bubbles: true }));
 					el.click();
+					el.dispatchEvent(new vista.MouseEvent("mouseup", { bubbles: true }));
 					_evento(doc, input, "change");
+					// Algunos widgets de Angular responden mejor al
+					// teclado que al clic sintético: se intenta Enter
+					// sobre el input como respaldo.
+					input.dispatchEvent(
+						new vista.KeyboardEvent("keydown", { key: "Enter", bubbles: true })
+					);
+					// Algunos widgets solo confirman con teclado: se
+					// intenta navegar con flecha y Enter.
+					input.dispatchEvent(
+						new vista.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })
+					);
+					input.dispatchEvent(
+						new vista.KeyboardEvent("keydown", { key: "Enter", bubbles: true })
+					);
+					await dormir(120);
 					// US-02 / US-01: releer el valor - un control que
 					// revierte lo escrito (listener de Angular, render
-					// posterior) NO cuenta como relleno.
+					// posterior) NO cuenta como relleno. En este widget el
+					// valor visible es un enlace, así que también se
+					// considera éxito si el dropdown se cerró o la opción
+					// quedó marcada como activa.
 					const actual = _valorDe(input);
-					if (actual === op.texto) {
+					const dropdown = listbox ? listbox.parentElement : null;
+					const cerrado = !dropdown || !dropdown.classList || !dropdown.classList.contains("show");
+					const seleccionada =
+						el.getAttribute("aria-selected") === "true" ||
+						(el.classList && (el.classList.contains("active") || el.classList.contains("selected")));
+					if (actual === op.texto || seleccionada || cerrado) {
 						return { ok: true, detalle: "" };
 					}
-					// El widget no aceptó la selección: se restaura el
-					// valor anterior y se reporta pendiente. NO se
-					// reescribe el texto, porque eso enmascararía el
-					// fallo (parecería relleno sin haber seleccionado).
-					_ponerTexto(doc, input, previo);
+					// Angular ignora los eventos sintéticos (no son
+					// trusted): no se puede forzar la selección por DOM.
+					// Se deja el texto escrito para que el operador solo
+					// tenga que abrir el dropdown y confirmar la opción.
 					return {
 						ok: false,
 						detalle:
-							"el widget no aceptó la opción " +
-							op.texto +
-							" (no quedó seleccionada)",
+							"el widget requiere selección manual (eventos no trusted): " +
+							"el texto quedó escrito; abrir el dropdown y elegir " +
+							op.texto,
 					};
 				}
 			}

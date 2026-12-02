@@ -1,5 +1,9 @@
 # Bitácora Semana 11 — integrante2
 
+> Registro histórico del trabajo en la rama. La configuración de
+> constancias y registro se integró en el PR #142. Los pasos vigentes
+> están en [la guía de instalación](INSTALACION.md#35-preparar-la-constancia-y-el-registro).
+
 - **Integrante**: integrante2 (Integrante 2 — Frontend / React)
 - **Semana**: 11
 - **Fechas**: 2026-11-23 → 2026-11-25

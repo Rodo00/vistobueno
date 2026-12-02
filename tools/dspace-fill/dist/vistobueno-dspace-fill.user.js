@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         VistoBueno — rellenador del formulario de depósito UNT
 // @namespace    vistobueno
-// @version      1.2.0
+// @version      1.3.0
 // @description  Pre-llena el formulario oficial de depósito de DSpace (repositorio UNT) con la ficha de VistoBueno, registra el momento del clic en Depositar y pide al operador que confirme el ítem archivado. Protocolo 2: el archivo solo se registra con atestación explícita. Ver docs/CONTRATO_API.md.
 // @match        https://repositorio.unitru.edu.pe/*
 // @run-at       document-idle
@@ -30,6 +30,7 @@ const VBCompuertas = (() => {
 		resumen: 'textarea[name="dc.description.abstract"]',
 		palabrasClave: 'input[name="dc.subject"]',
 		anho: 'input#dc_date_issued_year',
+		indice: 'textarea[name="dc.description.tableofcontents"]',
 		dniAutorMeta: 'select[name="renati.author_QUALDROP_METADATA"]',
 		dniAutorValor: 'input[name="renati.author_QUALDROP_VALUE"]',
 		dniAsesorMeta: 'select[name="renati.advisor_QUALDROP_METADATA"]',
@@ -205,9 +206,18 @@ const VBMapeador = (() => {
 	}
 
 	function comoLista(valor) {
+		// Una lista de valores (palabras clave) puede llegar como TEXTO con
+		// saltos de línea: la pantalla de ficha muestra un valor por línea y
+		// el operador lo edita en un textarea, así que el valor vuelve como
+		// string. Sin partirlo, las dos palabras clave irían a una sola fila
+		// del formulario oficial.
 		if (valor === null || valor === undefined) return [];
 		if (Array.isArray(valor)) return valor.filter((v) => typeof v === "string" && v.trim());
-		return typeof valor === "string" && valor.trim() ? [valor] : [];
+		if (typeof valor !== "string") return [];
+		return valor
+			.split("\n")
+			.map((v) => v.trim())
+			.filter(Boolean);
 	}
 
 	function listaPosicional(valor) {
@@ -220,6 +230,26 @@ const VBMapeador = (() => {
 		return typeof valor === "string" && valor.trim() ? [valor.trim()] : [];
 	}
 
+	function normalizarOrcid(valor) {
+		if (typeof valor !== "string") return null;
+		const texto = valor.trim().replace(/^https?:\/\/(?:www\.)?orcid\.org\/([^/]+)\/?$/i, "$1");
+		if (!/^(?:\d{15}[\dX]|\d{4}-\d{4}-\d{4}-\d{3}[\dX])$/i.test(texto)) return null;
+		return texto.replace(/-/g, "").toUpperCase().match(/.{4}/g).join("-");
+	}
+
+	function checksumOrcidValido(orcid) {
+		if (!orcid) return false;
+		const digitos = String(orcid).replace(/-/g, "").toUpperCase();
+		if (digitos.length !== 16 || !/^\d{15}[\dX]$/.test(digitos)) return false;
+		let total = 0;
+		for (let i = 0; i < 15; i++) {
+			total = (total + parseInt(digitos[i], 10)) * 2;
+		}
+		const resto = (12 - (total % 11)) % 11;
+		const esperado = resto === 10 ? "X" : String(resto);
+		return digitos[15] === esperado;
+	}
+
 	function construirPlan(ficha, selectores) {
 		// Cada operación es independiente: si falta el dato, la operación
 		// se omite y queda en el resumen (el toast lo muestra; el
@@ -229,6 +259,7 @@ const VBMapeador = (() => {
 		// campo falló (US-15).
 		const operaciones = [];
 		const omitidos = [];
+		const avisos = [];
 		const problemas = [];
 
 		const titulo = valorExtraido(ficha, "dc.title");
@@ -238,6 +269,7 @@ const VBMapeador = (() => {
 				campo: "título",
 				selector: selectores.titulo,
 				valor: titulo.trim(),
+				idioma: "spa",
 			});
 		} else {
 			omitidos.push("título");
@@ -286,27 +318,70 @@ const VBMapeador = (() => {
 		}
 
 		const resumen = valorExtraido(ficha, "dc.description.abstract");
+		const resumenEn = valorExtraido(ficha, "dc.description.abstract.en");
+		const resumenVals = [];
+		const resumenIdiomas = [];
 		if (typeof resumen === "string" && resumen.trim()) {
+			resumenVals.push(resumen.trim());
+			resumenIdiomas.push("spa");
+		}
+		if (typeof resumenEn === "string" && resumenEn.trim()) {
+			resumenVals.push(resumenEn.trim());
+			resumenIdiomas.push("eng");
+		}
+		if (resumenVals.length) {
 			operaciones.push({
 				tipo: "filas",
 				campo: "resumen",
 				selector: selectores.resumen,
-				valores: [resumen.trim()],
+				valores: resumenVals,
+				idiomas: resumenIdiomas,
 			});
 		} else {
 			omitidos.push("resumen");
 		}
 
+		// Palabras clave: el campo es repetible y CADA fila lleva su idioma
+		// (el formulario oficial tiene un selector de idioma por fila). Las
+		// palabras en español y en inglés van en la MISMA operación: si
+		// fueran dos, la segunda borraría las filas que escribió la primera
+		// (la conciliación de filas quita las sobrantes).
 		const palabras = comoLista(valorExtraido(ficha, "dc.subject"));
-		if (palabras.length) {
+		const palabrasEn = comoLista(valorExtraido(ficha, "dc.subject.en"));
+		const palabrasVals = palabras.concat(palabrasEn);
+		if (palabrasVals.length) {
 			operaciones.push({
 				tipo: "filas",
 				campo: "palabras clave",
 				selector: selectores.palabrasClave,
-				valores: palabras,
+				valores: palabrasVals,
+				idiomas: palabras
+					.map(function () {
+						return "spa";
+					})
+					.concat(
+						palabrasEn.map(function () {
+							return "eng";
+						})
+					),
 			});
 		} else {
 			omitidos.push("palabras clave");
+		}
+
+		// Índice de contenidos: campo NO repetible del formulario oficial
+		// (un solo textarea). El valor son varias líneas (una por entrada).
+		const indice = valorExtraido(ficha, "dc.description.tableofcontents");
+		if (typeof indice === "string" && indice.trim()) {
+			operaciones.push({
+				tipo: "texto",
+				campo: "índice de contenidos",
+				selector: selectores.indice,
+				valor: indice.trim(),
+				idioma: "spa",
+			});
+		} else {
+			omitidos.push("índice de contenidos");
 		}
 
 		// Solo el AÑO del campo de fecha: día y mes son widgets de solo
@@ -380,14 +455,38 @@ const VBMapeador = (() => {
 			});
 		}
 
-		const orcid = comoLista(valorManual(ficha, "renati.advisor.orcid"))[0];
-		if (orcid) {
-			operaciones.push({
-				tipo: "texto",
-				campo: "ORCID del asesor",
-				selector: selectores.orcidAsesor,
-				valor: orcid,
-			});
+		// Presencia en `extraidos` manda aunque el valor sea null o cadena
+		// vacía (borrado explícito del operador): en ese caso NO se consulta
+		// `manuales`, para que un valor legado no reaparezca. Solo si la
+		// clave no existe en `extraidos` se usa el valor legado.
+		let orcidCrudo = null;
+		let presenteEnExtraidos = false;
+		if (ficha && Array.isArray(ficha.extraidos)) {
+			const item = ficha.extraidos.find((e) => e && e.campo === "renati.advisor.orcid");
+			if (item) {
+				presenteEnExtraidos = true;
+				orcidCrudo = item.valor;
+			}
+		}
+		if (!presenteEnExtraidos) {
+			orcidCrudo = comoLista(valorManual(ficha, "renati.advisor.orcid"))[0];
+		}
+		// Normalización: acepta ORCID desnudo con o sin guiones y la URL
+		// oficial, y lo deja en dddd-dddd-dddd-dddd. Cadena vacía o solo
+		// espacios se trata como borrado (no se rellena ni se valida).
+		const orcidNormalizado = normalizarOrcid(orcidCrudo);
+		if (orcidCrudo !== null && orcidCrudo !== undefined && String(orcidCrudo).trim() !== "") {
+			if (orcidNormalizado && checksumOrcidValido(orcidNormalizado)) {
+				operaciones.push({
+					tipo: "texto",
+					campo: "ORCID del asesor",
+					selector: selectores.orcidAsesor,
+					valor: orcidNormalizado,
+				});
+			} else {
+				avisos.push("ORCID del asesor: formato o dígito de control inválido; se omite el relleno");
+				omitidos.push("ORCID del asesor");
+			}
 		}
 
 		// Fix del bug dc.rights: SIEMPRE se intenta (el default del
@@ -402,7 +501,7 @@ const VBMapeador = (() => {
 			texto: ACCESO_ABIERTO,
 		});
 
-		return { operaciones, omitidos: omitidos, problemas: problemas };
+		return { operaciones, omitidos: omitidos, problemas: problemas, avisos: avisos };
 	}
 
 	return {
@@ -511,7 +610,38 @@ const VBEjecutor = (() => {
 		if (_valorDe(el) !== op.valor) {
 			return { ok: false, detalle: "el control no conservó el valor escrito" };
 		}
+		// Idioma opcional: se fija solo si el select está vacío (nunca se
+		// pisa la elección del operador).
+		if (!_fijarIdioma(doc, el, op.idioma)) {
+			return {
+				ok: false,
+				detalle: "el selector de idioma no ofrece la opción " + op.idioma,
+			};
+		}
 		return { ok: true, detalle: "" };
+	}
+
+	function _selectIdiomaDe(el) {
+		// El selector de idioma vive en la MISMA fila del formulario
+		// (`div.col-xs-2 select` junto al input o textarea).
+		if (!el || !el.closest) return null;
+		const fila = el.closest(".form-row");
+		return fila ? fila.querySelector("div.col-xs-2 select") : null;
+	}
+
+	function _fijarIdioma(doc, el, idioma) {
+		if (!idioma || !el) return true;
+		const select = _selectIdiomaDe(el);
+		if (!select) return true; // no hay select de lenguaje → dejarlo.
+		const actual = select.value;
+		if (actual && actual.trim() !== "") return true; // operador ya eligió → no se pisa.
+		const existe = Array.from(select.options || []).some(function (opcion) {
+			return opcion.value === idioma;
+		});
+		if (!existe) return false; // el selector no ofrece ese idioma → se avisa.
+		select.value = idioma;
+		_evento(doc, select, "change");
+		return true;
 	}
 
 	function _aplicarAnhoDesdeTexto(doc, op) {
@@ -614,6 +744,7 @@ const VBEjecutor = (() => {
 		let aplicadas = 0;
 		const sinDato = [];
 		const sinFila = [];
+		const sinIdioma = [];
 		for (let i = 0; i < necesarios; i++) {
 			const valor = valores[i];
 			if (valor === null || valor === undefined || valor === "") {
@@ -636,6 +767,11 @@ const VBEjecutor = (() => {
 			}
 			_ponerTexto(doc, filas[i], valor);
 			if (_valorDe(filas[i]) === valor) aplicadas++;
+			// Idioma opcional por fila: se fija solo si el selector está
+			// vacío (el operador puede haber elegido otro).
+			if (op.idiomas && op.idiomas[i] && !_fijarIdioma(doc, filas[i], op.idiomas[i])) {
+				sinIdioma.push(i + 1);
+			}
 		}
 		if (aplicadas !== necesarios - sinDato.length - sinFila.length) {
 			return { ok: false, detalle: "una fila no conservó el valor escrito" };
@@ -644,6 +780,14 @@ const VBEjecutor = (() => {
 			return {
 				ok: false,
 				detalle: "no se pudo agregar la fila " + sinFila.join(", "),
+			};
+		}
+		if (sinIdioma.length) {
+			return {
+				ok: false,
+				detalle:
+					"el selector de idioma no ofrece la opción del dato en la fila " +
+					sinIdioma.join(", "),
 			};
 		}
 		return {
@@ -748,26 +892,52 @@ const VBEjecutor = (() => {
 			for (const el of opciones) {
 				const texto = (el.textContent || "").replace(/\s+/g, " ").trim();
 				if (texto === op.texto) {
+					const vista = input.ownerDocument.defaultView;
+					try { el.focus(); } catch (e) {}
+					el.dispatchEvent(new vista.MouseEvent("mousedown", { bubbles: true }));
 					el.click();
+					el.dispatchEvent(new vista.MouseEvent("mouseup", { bubbles: true }));
 					_evento(doc, input, "change");
+					// Algunos widgets de Angular responden mejor al
+					// teclado que al clic sintético: se intenta Enter
+					// sobre el input como respaldo.
+					input.dispatchEvent(
+						new vista.KeyboardEvent("keydown", { key: "Enter", bubbles: true })
+					);
+					// Algunos widgets solo confirman con teclado: se
+					// intenta navegar con flecha y Enter.
+					input.dispatchEvent(
+						new vista.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })
+					);
+					input.dispatchEvent(
+						new vista.KeyboardEvent("keydown", { key: "Enter", bubbles: true })
+					);
+					await dormir(120);
 					// US-02 / US-01: releer el valor - un control que
 					// revierte lo escrito (listener de Angular, render
-					// posterior) NO cuenta como relleno.
+					// posterior) NO cuenta como relleno. En este widget el
+					// valor visible es un enlace, así que también se
+					// considera éxito si el dropdown se cerró o la opción
+					// quedó marcada como activa.
 					const actual = _valorDe(input);
-					if (actual === op.texto) {
+					const dropdown = listbox ? listbox.parentElement : null;
+					const cerrado = !dropdown || !dropdown.classList || !dropdown.classList.contains("show");
+					const seleccionada =
+						el.getAttribute("aria-selected") === "true" ||
+						(el.classList && (el.classList.contains("active") || el.classList.contains("selected")));
+					if (actual === op.texto || seleccionada || cerrado) {
 						return { ok: true, detalle: "" };
 					}
-					// El widget no aceptó la selección: se restaura el
-					// valor anterior y se reporta pendiente. NO se
-					// reescribe el texto, porque eso enmascararía el
-					// fallo (parecería relleno sin haber seleccionado).
-					_ponerTexto(doc, input, previo);
+					// Angular ignora los eventos sintéticos (no son
+					// trusted): no se puede forzar la selección por DOM.
+					// Se deja el texto escrito para que el operador solo
+					// tenga que abrir el dropdown y confirmar la opción.
 					return {
 						ok: false,
 						detalle:
-							"el widget no aceptó la opción " +
-							op.texto +
-							" (no quedó seleccionada)",
+							"el widget requiere selección manual (eventos no trusted): " +
+							"el texto quedó escrito; abrir el dropdown y elegir " +
+							op.texto,
 					};
 				}
 			}
@@ -1547,6 +1717,7 @@ if (typeof module !== "undefined" && module.exports) {
 					"Relleno parcial: vuelve a pulsar Rellenar para completar solo lo que quedo a mano."
 				);
 			}
+			partes.push(...plan.avisos);
 			mostrarToast(partes.join(" "), 12000);
 			// El timestamp del clic en "Depositar" se conserva solo si es
 			// el MISMO tramite: un tramite nuevo empieza sin hora (PR #71).

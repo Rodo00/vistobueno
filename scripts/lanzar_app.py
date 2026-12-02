@@ -104,8 +104,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if not build_available():
         print("No se encontró frontend/dist/index.html.")
-        print("Construye la SPA con:")
-        print("  cd frontend && npm ci && npm run build")
+        print("Construye la pantalla según docs/INSTALACION.md (§3.4 o §4.3).")
         return 1
 
     # El script vive en scripts/: agrega la raíz para que uvicorn importe

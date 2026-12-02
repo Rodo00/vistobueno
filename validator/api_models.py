@@ -204,15 +204,21 @@ class DepositoAPI(BaseModel):
 class CampoExtraidoFicha(BaseModel):
     """Valor extraído del DOCX por el motor (ficha de depósito, v1.7.0).
 
-    Hasta que el motor publique sus extracciones (handover
-    HANDOVER_MOTOR_FICHA_DEPOSITO), todos los campos extraídos viajan con
-    `detectado=false` y `valor=null`; la forma del contrato es estable.
+    El motor publica una entrada por clave acordada: `dc.title`,
+    `dc.contributor.author`, `dc.contributor.advisor`,
+    `dc.description.abstract`, `dc.description.abstract.en`, `dc.subject`,
+    `dc.subject.en`, `dc.description.tableofcontents`, `dc.date.issued`,
+    `escuela`, `renati.juror` y `renati.advisor.orcid`. Las que el motor no
+    encontró viajan con `detectado=false` y `valor=null`; la forma del
+    contrato es estable.
     """
 
     campo: str = Field(..., description="Clave acordada (dc.title, escuela, …)")
     valor: str | list[str] | None = Field(
         default=None,
-        description="Texto completo o lista de textos (autores, palabras clave); None si no detectado",
+        description=(
+            "Texto completo o lista de textos (autores, palabras clave); None si no detectado"
+        ),
     )
     pagina: int | None = Field(
         default=None, description="Página de origen en el DOCX, si el motor la conoce"
@@ -223,9 +229,8 @@ class CampoExtraidoFicha(BaseModel):
 class CampoManualFicha(BaseModel):
     """Campo que el operador teclea en la pantalla de ficha (v1.7.0).
 
-    Matrícula, DNI del autor/asesor y ORCID no salen del DOCX: el
-    operador los escribe UNA vez aquí y fluyen al formulario de DSpace
-    (vía userscript), a la constancia y a la fila del registro.
+    El operador completa matrícula y DNI del autor o asesor. Las fichas
+    anteriores también pueden enviar el ORCID del asesor en esta sección.
     """
 
     campo: str = Field(..., description="Clave acordada (matricula, renati.author.dni, …)")
@@ -250,11 +255,15 @@ class FichaDeposito(BaseModel):
 
     extraidos: list[CampoExtraidoFicha] = Field(
         ...,
-        description="Valores extraídos del DOCX por el motor (título, autores, asesor, resumen, palabras clave, año, escuela, jurado)",
+        description=(
+            "Valores extraídos del DOCX por el motor (título, autores, asesor, "
+            "resumen, resumen en inglés, palabras clave, palabras clave en "
+            "inglés, índice de contenidos, año, escuela, jurado, ORCID del asesor)"
+        ),
     )
     manuales: list[CampoManualFicha] = Field(
         ...,
-        description="Campos que el operador teclea (matrícula, DNI del autor, DNI del asesor, ORCID del asesor)",
+        description="Campos que el operador teclea (matrícula, DNI del autor y DNI del asesor; admite ORCID del asesor en fichas anteriores)",
     )
 
 
@@ -710,7 +719,7 @@ class ExplicacionYPrioridadAPI(BaseModel):
     """
 
     explicaciones: list[ExplicacionItemAPI] = Field(
-        ..., description="Una explicación por regla fallida"
+        ..., description="Explicación de cada regla fallida que el modelo menciona"
     )
     prioridades: list[PrioridadItemAPI] = Field(..., description="Orden recomendado de corrección")
     modelo: str = Field(default="", description="Modelo de IA que generó la respuesta")

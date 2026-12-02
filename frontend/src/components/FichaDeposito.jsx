@@ -2,9 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   CAMPOS_EXTRAIDOS,
   CAMPOS_MANUALES,
-  ESTADO_PAPELEO,
+  CAMPO_ORCID_ASESOR,
   autoresDe,
-  borrarResguardo,
   construirCuerpoConstancia,
   construirCuerpoFilaRegistro,
   debeMostrarFicha,
@@ -13,41 +12,29 @@ import {
   faltantesDe,
   formatearTimestamp,
   generarFilaRegistro,
-  guardarNombreResponsable,
-  guardarResguardo,
-  identidadDeArchivo,
   listaDe,
-  mensajeDeDescarte,
   planDeDescargas,
   publicarFicha,
-  consultarPapeleo,
-  leerResguardo,
   sondearDeposito,
-  subirPlantillaPapeleo,
   tituloCoincide,
   tituloDe,
   valorDe,
 } from '../ficha'
+import { almacenLocal, borrarResguardo, guardarResguardo, leerResguardo, mensajeResguardo } from '../resguardo'
 
 // Frecuencia del sondeo del buzón (handover S8 §2.3: ~3 s).
 const INTERVALO_SONDEO_MS = 3000
 
-function FichaDeposito({ data, apiUrl, onBack, archivo }) {
+function FichaDeposito({ data, apiUrl, onBack, hashArchivo = '' }) {
   // Token compartido del buzón (opcional): el backend lo exige solo si está
   // definido (VISTOBUENO_API_TOKEN). En el loopback no hace falta, así que
   // sin VITE_API_TOKEN la SPA sigue hablando sin header.
   const tokenBuzon = import.meta.env.VITE_API_TOKEN || ''
   const fichaInicial = data?.ficha_deposito
-  // Identidad del documento por CONTENIDO (hash): dos archivos con el mismo
-  // nombre no pueden compartir el resguardo de la ficha (F1).
-  const identidad = useMemo(() => identidadDeArchivo(archivo), [archivo])
-  // Resguardo: versión, identidad y caducidad se verifican al restaurar
-  // (F5). Un resguardo de otra versión, de otro documento o caducado no se
-  // restaura y el operador recibe el motivo.
-  const [resguardoInicial] = useState(() => leerResguardo(window.localStorage, identidad))
-  const [ficha, setFicha] = useState(() => resguardoInicial.ficha ?? fichaInicial)
-  const [recuperada, setRecuperada] = useState(() => Boolean(resguardoInicial.ficha))
-  const [descarte, setDescarte] = useState(() => resguardoInicial.motivo ?? null)
+  const [resguardo] = useState(() => leerResguardo(almacenLocal(), hashArchivo))
+  const [ficha, setFicha] = useState(() => resguardo.ficha ?? fichaInicial)
+  const [editada, setEditada] = useState(false)
+  const [noSePudoGuardar, setNoSePudoGuardar] = useState(false)
   const [fase, setFase] = useState('edicion') // edicion | esperando | recibido | listo
   const [error, setError] = useState(null)
   const [aviso, setAviso] = useState(null)
@@ -59,14 +46,6 @@ function FichaDeposito({ data, apiUrl, onBack, archivo }) {
   const [copiado, setCopiado] = useState(false)
   const [tramiteId, setTramiteId] = useState('')
   const [venceEn, setVenceEn] = useState('')
-  // Configuración de papeleo: nombre del responsable (columna FIRMA) y
-  // plantilla oficial Modelo B que usa la API para las constancias.
-  const [papeleo, setPapeleo] = useState(null)
-  const [nombreResponsable, setNombreResponsable] = useState('')
-  const [papeleoError, setPapeleoError] = useState(null)
-  const [papeleoAviso, setPapeleoAviso] = useState(null)
-  const [ocupadoPapeleo, setOcupadoPapeleo] = useState(false)
-  const plantillaRef = useRef(null)
   const timerRef = useRef(null)
   // Reporte ya rechazado por el operador (handle + timestamp). El buzón es
   // "última gana": sin esta marca la app volvería a mostrar el mismo reporte
@@ -87,19 +66,21 @@ function FichaDeposito({ data, apiUrl, onBack, archivo }) {
   const plan = useMemo(() => planDeDescargas(ficha), [ficha])
   const faltantes = useMemo(() => faltantesDe(ficha), [ficha])
 
-  // Resguardo de la ficha editada en cada cambio.
   useEffect(() => {
-    if (!ficha) return
-    guardarResguardo(window.localStorage, identidad, ficha)
-  }, [identidad, ficha])
+    if (resguardo.motivo && resguardo.motivo !== 'otro') {
+      borrarResguardo(almacenLocal(), hashArchivo, true)
+    }
+  }, [hashArchivo, resguardo.motivo])
+
+  useEffect(() => {
+    if (!editada || !ficha) return
+    setNoSePudoGuardar(!guardarResguardo(almacenLocal(), hashArchivo, ficha))
+  }, [editada, hashArchivo, ficha])
 
   const editar = useCallback((campo, valor) => {
     setFicha((actual) => establecerValor(actual, campo, valor))
-    // Al tomar la-edición el aviso de «ficha recuperada» ya no aporta nada.
-    setRecuperada(false)
-    setDescarte(null)
+    setEditada(true)
   }, [])
-
 
   // Sondeo del buzón mientras el panel de espera está abierto.
   useEffect(() => {
@@ -265,67 +246,8 @@ function FichaDeposito({ data, apiUrl, onBack, archivo }) {
   // ficha terminó y no conviene dejar datos personales (DNI, matrícula) en el
   // navegador más tiempo del necesario.
   const volverAlReporte = () => {
-    borrarResguardo(window.localStorage)
+    borrarResguardo(almacenLocal(), hashArchivo)
     onBack()
-  }
-
-  // ── Configuración de papeleo ───────────────────────────────────────
-  // Estado inicial: el servidor informa si el nombre del responsable y la
-  // plantilla Modelo B ya están configurados. Si falta alguno o la carga
-  // falla, se dice exactamente qué corregir (antes de que la constancia
-  // devuelva un 500).
-  useEffect(() => {
-    let vivo = true
-    const consultar = async () => {
-      try {
-        const estado = await consultarPapeleo(apiUrl, tokenBuzon)
-        if (!vivo) return
-        setPapeleo(estado)
-        if (estado.nombre) setNombreResponsable(estado.nombre)
-      } catch (e) {
-        if (!vivo) return
-        setPapeleo({ estado: ESTADO_PAPELEO.desconocido, problemas: [] })
-        setPapeleoError(e.message)
-      }
-    }
-    consultar()
-    return () => {
-      vivo = false
-    }
-  }, [apiUrl, tokenBuzon])
-
-  const guardarNombre = async () => {
-    if (ocupadoPapeleo) return
-    setOcupadoPapeleo(true)
-    setPapeleoError(null)
-    setPapeleoAviso(null)
-    try {
-      const estado = await guardarNombreResponsable(apiUrl, nombreResponsable.trim(), tokenBuzon)
-      setPapeleo(estado)
-      setPapeleoAviso('Se guardó el nombre del responsable.')
-    } catch (e) {
-      setPapeleoError(e.message)
-    } finally {
-      setOcupadoPapeleo(false)
-    }
-  }
-
-  const cargarPlantilla = async (evento) => {
-    const archivo = evento.target.files?.[0]
-    if (!archivo || ocupadoPapeleo) return
-    setOcupadoPapeleo(true)
-    setPapeleoError(null)
-    setPapeleoAviso(null)
-    try {
-      const estado = await subirPlantillaPapeleo(apiUrl, archivo, tokenBuzon)
-      setPapeleo(estado)
-      setPapeleoAviso(`Se cargó la plantilla «${archivo.name}».`)
-    } catch (e) {
-      setPapeleoError(`La plantilla no se pudo cargar: ${e.message}`)
-    } finally {
-      setOcupadoPapeleo(false)
-      if (plantillaRef.current) plantillaRef.current.value = ''
-    }
   }
 
   if (!debeMostrarFicha(data)) {
@@ -356,14 +278,19 @@ function FichaDeposito({ data, apiUrl, onBack, archivo }) {
           archivo <strong>lo adjunta usted</strong> en el formulario oficial: la app no escribe en
           DSpace.
         </p>
-        {recuperada && (
+        {!editada && resguardo.ficha && (
           <div className="aviso info" role="status">
             <span className="ejemplos">Se recuperó la ficha guardada en este navegador.</span>
           </div>
         )}
-        {descarte && (
-          <div className="aviso warn" role="status">
-            <span className="ejemplos">{mensajeDeDescarte(descarte)}</span>
+        {!editada && resguardo.motivo && (
+          <div className="aviso info" role="status">
+            <span className="ejemplos">{mensajeResguardo(resguardo.motivo)}</span>
+          </div>
+        )}
+        {noSePudoGuardar && (
+          <div className="aviso info" role="status">
+            <span className="ejemplos">La ficha queda en esta pantalla. El navegador no pudo guardar el resguardo.</span>
           </div>
         )}
         {aviso && (
@@ -384,28 +311,22 @@ function FichaDeposito({ data, apiUrl, onBack, archivo }) {
         <h3 className="subtitulo">Datos extraídos del documento</h3>
         <p className="intro">El motor detectó estos valores: corríjolos si hace falta.</p>
         <div className="ficha-campos">
-          {CAMPOS_EXTRAIDOS.map(({ campo, etiqueta, tipo, aviso, avisoSinDetectar }) => {
+          {CAMPOS_EXTRAIDOS.map(({ campo, etiqueta, tipo, filas }) => {
             const valor = valorDe(ficha, campo)
-            const entrada = ficha?.extraidos?.find((c) => c.campo === campo)
-            const detectado = entrada?.detectado
+            const detectado = ficha?.extraidos?.find((c) => c.campo === campo)?.detectado
+            const esOrcid = campo === CAMPO_ORCID_ASESOR
             const id = `extraido-${campo}`
             const texto = Array.isArray(valor) ? valor.join('\n') : (valor ?? '')
-            // Aviso de revisión (ORCID del asesor): el valor viene del
-            // documento, así que el operador tiene que verificarlo.
-            const sinDetectar = !entrada || detectado === false
-            const mensajeCampo = aviso
-              ? (sinDetectar ? (avisoSinDetectar ?? aviso) : aviso)
-              : null
             return (
               <div className="campo-ficha" key={campo}>
                 <label htmlFor={id}>
                   {etiqueta}
-                  {detectado === false && <span className="opcional"> (no detectado)</span>}
+                  {!esOrcid && detectado === false && <span className="opcional"> (no detectado)</span>}
                 </label>
                 {tipo === 'area' ? (
                   <textarea
                     id={id}
-                    rows={4}
+                    rows={filas ?? 4}
                     value={texto}
                     onChange={(e) => editar(campo, e.target.value)}
                     disabled={fase === 'esperando'}
@@ -424,12 +345,17 @@ function FichaDeposito({ data, apiUrl, onBack, archivo }) {
                     id={id}
                     type="text"
                     value={texto}
+                    aria-describedby={esOrcid ? `${id}-ayuda` : undefined}
                     onChange={(e) => editar(campo, e.target.value)}
                     disabled={fase === 'esperando'}
                   />
                 )}
-                {mensajeCampo && (
-                  <p className="campo-ayuda">{mensajeCampo}</p>
+                {esOrcid && (
+                  <p id={`${id}-ayuda`} className="campo-ayuda">
+                    {texto
+                      ? 'Compruebe que el ORCID corresponde al asesor.'
+                      : 'No hay ORCID del asesor. Escríbalo si lo conoce.'}
+                  </p>
                 )}
               </div>
             )
@@ -492,81 +418,6 @@ function FichaDeposito({ data, apiUrl, onBack, archivo }) {
           <div className="aviso warn" role="status">
             <div className="aviso-fila"><strong>Faltan datos para preparar el depósito.</strong></div>
             <span className="ejemplos">{faltantes.join(' ')}</span>
-          </div>
-        )}
-      </div>
-
-      {/* ── Configuración de papeleo ─────────────────────── */}
-      <div className="card">
-        <h3 className="subtitulo">Configuración de papeleo</h3>
-        <p className="intro">
-          El nombre del responsable se usa en la columna FIRMA del registro y la plantilla oficial
-          Modelo B la usa el servidor para generar las constancias. Configurelos aquí: si falta
-          alguno, la generación de constancias falla.
-        </p>
-        <div className="ficha-campos">
-          <div className="campo-ficha">
-            <label htmlFor="papeleo-nombre">Nombre del responsable</label>
-            <input
-              id="papeleo-nombre"
-              type="text"
-              value={nombreResponsable}
-              onChange={(e) => setNombreResponsable(e.target.value)}
-              disabled={ocupadoPapeleo || fase === 'esperando'}
-            />
-            <p className="campo-ayuda">Aparece en la columna FIRMA del registro de la biblioteca.</p>
-            <div className="acciones-form">
-              <button
-                type="button"
-                className="btn-descarga"
-                onClick={guardarNombre}
-                disabled={ocupadoPapeleo || fase === 'esperando' || !nombreResponsable.trim()}
-              >
-                Guardar nombre
-              </button>
-            </div>
-          </div>
-          <div className="campo-ficha">
-            <label htmlFor="papeleo-plantilla">Plantilla oficial Modelo B (.docx)</label>
-            <input
-              id="papeleo-plantilla"
-              type="file"
-              accept=".docx"
-              ref={plantillaRef}
-              onChange={cargarPlantilla}
-              disabled={ocupadoPapeleo || fase === 'esperando'}
-            />
-            <p className="campo-ayuda">
-              Se envía al servidor, que la usa para generar la constancia de cada estudiante.
-            </p>
-          </div>
-        </div>
-        {papeleoAviso && (
-          <div className="aviso ok" role="status">
-            <span className="ejemplos">{papeleoAviso}</span>
-          </div>
-        )}
-        {papeleoError && (
-          <div className="aviso error" role="alert">
-            <span className="ejemplos">{papeleoError}</span>
-          </div>
-        )}
-        {papeleo?.estado === ESTADO_PAPELEO.listo && (
-          <div className="aviso ok" role="status">
-            <span className="ejemplos">
-              Configuración completa: el nombre del responsable y la plantilla ya están en el servidor.
-            </span>
-          </div>
-        )}
-        {papeleo?.estado === ESTADO_PAPELEO.incompleto && (
-          <div className="aviso warn" role="status">
-            <div className="aviso-fila"><strong>Falta configuración de papeleo.</strong></div>
-            <span className="ejemplos">{papeleo.problemas.join(' ')}</span>
-          </div>
-        )}
-        {papeleo?.estado === ESTADO_PAPELEO.noSoportado && (
-          <div className="aviso warn" role="status">
-            <span className="ejemplos">{papeleo.detalle}</span>
           </div>
         )}
       </div>

@@ -57,6 +57,8 @@ _SECCIONES = (
     "toc_numeracion",
     "deteccion_tipo",
     "extraccion",
+    "numeracion_paginas",
+    "pie_efectivo",
 )
 
 # Campos interpretados como expresiones regulares por los analizadores.
@@ -73,6 +75,16 @@ _CAMPOS_REGEX = (
 # selección en silencio (el analizador se queda con la primera pieza), así
 # que se valida al cargar el DSL.
 _SELECCIONES_EXTRACCION = frozenset({"primero", "ultimo", "primero_no_vacio"})
+
+# Modos admitidos por `extraccion.modo`. `indice` lee el índice de
+# contenidos y rechaza cualquier otra clave de `extraccion`.
+_MODOS_EXTRACCION = frozenset({"texto", "lista", "indice"})
+
+# Claves que `extraccion.modo: indice` entiende. El resto se ignora en
+# silencio (el analizador lee el índice y descarta el resto), así que una
+# clave de más —un `filtro` o un `seccion` que el autor cree aplicar— se
+# reporta al cargar el DSL.
+_CLAVES_EXTRACCION_INDICE = frozenset({"campo", "modo", "regex_indice"})
 
 # Claves de nivel de REGLA (no de sección) que el motor reconoce. Cualquier
 # otra clave es o una sección mal escrita o un error de configuración.
@@ -317,6 +329,43 @@ def _lint_conteo_nodos(config: dict, hallazgos: list[str], rule_id: str) -> None
         )
 
 
+# `patron_texto` mide `run` por defecto (semántica legacy). `nodo` reúne el
+# texto completo del nodo para propiedades del bloque, como el nombre del
+# autor partido en varios runs (RN-02). Un typo caería en `run` en silencio.
+_UNIDADES_REGEX = frozenset({"run", "nodo"})
+
+# Claves que entiende `patron_texto`. Un error de tecleo en `unidad`
+# (`unidade: nodo`) pasaba desapercibido: el analizador seguía midiendo por
+# run y la regla daba verde/rojo por el motivo equivocado (revisión PR #134).
+_CLAVES_PATRON_TEXTO = frozenset(
+    {
+        "parte",
+        "contexto",
+        "xpath",
+        "patron",
+        "comparacion",
+        "coincidencia",
+        "ignore_case",
+        "unidad",
+    }
+)
+
+
+def _lint_patron_texto(config: dict, hallazgos: list[str], rule_id: str) -> None:
+    desconocidas = sorted(set(config) - _CLAVES_PATRON_TEXTO)
+    if desconocidas:
+        hallazgos.append(
+            f"[{rule_id}] patron_texto: claves desconocidas {desconocidas} "
+            f"(válidas: {sorted(_CLAVES_PATRON_TEXTO)})"
+        )
+    unidad = config.get("unidad", "run")
+    if unidad not in _UNIDADES_REGEX:
+        hallazgos.append(
+            f"[{rule_id}] patron_texto: 'unidad' inválida '{unidad}' "
+            f"(admitidas: {sorted(_UNIDADES_REGEX)})"
+        )
+
+
 # Claves que entiende `validar_orcid` dentro de `hipervinculo_texto`. Un typo
 # desactivaría una comprobación en silencio (p. ej. `por_persona` mal escrito
 # deja el ORCID por persona sin validar), así que se revisa al cargar el DSL.
@@ -399,13 +448,32 @@ def _lint_extraccion(config: dict, hallazgos: list[str], rule_id: str) -> None:
     la ficha del estudiante. Se detecta al cargar las reglas.
     """
     seleccion = config.get("seleccion")
-    if seleccion is None:
-        return
-    if not isinstance(seleccion, str) or seleccion not in _SELECCIONES_EXTRACCION:
+    if seleccion is not None and (
+        not isinstance(seleccion, str) or seleccion not in _SELECCIONES_EXTRACCION
+    ):
         hallazgos.append(
             f"[{rule_id}] extraccion: 'seleccion' inválida '{seleccion}' "
             f"(valores admitidos: {sorted(_SELECCIONES_EXTRACCION)})"
         )
+
+    modo = config.get("modo")
+    if modo is not None and modo not in _MODOS_EXTRACCION:
+        hallazgos.append(
+            f"[{rule_id}] extraccion: 'modo' inválido '{modo}' "
+            f"(valores admitidos: {sorted(_MODOS_EXTRACCION)})"
+        )
+        return
+
+    if modo == "indice":
+        # El modo índice lee el índice de contenidos del DOCX: cualquier
+        # otra clave se descarta sin aviso y la captura no sería la que
+        # el autor crees.
+        desconocidas = sorted(set(config) - _CLAVES_EXTRACCION_INDICE)
+        if desconocidas:
+            hallazgos.append(
+                f"[{rule_id}] extraccion: 'modo: indice' no admite las claves "
+                f"{desconocidas} (admitidas: {sorted(_CLAVES_EXTRACCION_INDICE)})"
+            )
 
 
 def _lint_lista_obligatoria(config: dict, hallazgos: list[str], rule_id: str) -> None:
@@ -1073,6 +1141,8 @@ def linter(rules_data: dict) -> list[str]:
                 _escanear_regex(c, hallazgos, rule_id, seccion)
                 if seccion in ("atributo_xml", "presencia_xml"):
                     _lint_xml(c, hallazgos, rule_id, seccion)
+                elif seccion == "patron_texto":
+                    _lint_patron_texto(c, hallazgos, rule_id)
                 elif seccion == "formato_efectivo":
                     _lint_formato(c, hallazgos, rule_id)
                 elif seccion == "imagen":

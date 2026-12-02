@@ -34,6 +34,16 @@ const USERSCRIPT = fs.readFileSync(
 
 const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// Lectura defensiva del envío en curso: un registro a medio escribir
+// no debe tumbar el ensayo.
+function leerEnvio(dom) {
+	try {
+		return JSON.parse(dom.window.localStorage.getItem("vb:vb_envio") || "null");
+	} catch (e) {
+		return null;
+	}
+}
+
 async function esperar(condicion, msTotal, mensaje) {
 	const inicio = Date.now();
 	while (Date.now() - inicio < msTotal) {
@@ -103,6 +113,17 @@ function migrarLocalStorage(origen, destino) {
 	}
 }
 
+async function leerFichaBuzon() {
+	// La ficha que el API publicó (la extraída del DOC bueno): el ensayo
+	// compara contra ella, no contra valores escritos a mano.
+	const respuesta = await fetch(API + "/ficha-pendiente");
+	if (!respuesta.ok) {
+		throw new Error("❌ el buzón no devolvió la ficha (HTTP " + respuesta.status + ")");
+	}
+	const sobre = await respuesta.json();
+	return sobre.ficha || {};
+}
+
 (async () => {
 	// --- 1. Formulario: auto-relleno ---
 	const dom = await nuevaPagina("/mock/submit");
@@ -120,6 +141,70 @@ function migrarLocalStorage(origen, destino) {
 	const dniTipo = (doc.querySelector('select[name="renati.author_QUALDROP_METADATA"]') || {}).value || "";
 	const dniValor = (doc.querySelector('input[name="renati.author_QUALDROP_VALUE"]') || {}).value;
 	const derechos = (doc.getElementById("dc_rights") || {}).value;
+	const orcidAsesor = doc.querySelector('input[name="renati.advisor.orcid"]').value;
+
+	// Campos con idioma por fila (resumen, palabras clave) y el índice.
+	const idiomaDe = (el) => {
+		const fila = el.closest(".form-row");
+		const select = fila ? fila.querySelector("div.col-xs-2 select") : null;
+		return select ? select.value : "";
+	};
+	const filasResumen = Array.from(doc.querySelectorAll('textarea[name="dc.description.abstract"]'));
+	const textosResumen = filasResumen.map((el) => el.value);
+	const idiomasResumen = filasResumen.map(idiomaDe);
+	const filasPalabras = Array.from(doc.querySelectorAll('input[name="dc.subject"]'));
+	const palabras = filasPalabras.map((el) => el.value);
+	const idiomasPalabras = filasPalabras.map(idiomaDe);
+	const campoIndice = doc.querySelector('textarea[name="dc.description.tableofcontents"]');
+	const indice = campoIndice ? campoIndice.value : "";
+	const idiomaTitulo = idiomaDe(doc.querySelector('input[name="dc.title"]'));
+	const idiomaDelIndice = idiomaDe(campoIndice);
+
+	// Lo esperado sale de la ficha del buzón: el resumen y las palabras
+	// clave pueden venir solo en español o en ambos idiomas.
+	const ficha = await leerFichaBuzon();
+	const valorDe = (campo) => {
+		const item = (ficha.extraidos || []).find((e) => e.campo === campo);
+		return item ? item.valor : null;
+	};
+	const resumenEs = valorDe("dc.description.abstract");
+	const resumenEn = valorDe("dc.description.abstract.en");
+	// Las palabras clave pueden venir como lista o como texto con un valor
+	// por línea (así vuelve si el operador las editó en la pantalla).
+	const comoLista = (valor) => {
+		if (Array.isArray(valor)) return valor;
+		if (typeof valor === "string" && valor.trim()) {
+			return valor
+				.split("\n")
+				.map((v) => v.trim())
+				.filter(Boolean);
+		}
+		return [];
+	};
+	const palabrasEs = comoLista(valorDe("dc.subject"));
+	const palabrasEn = comoLista(valorDe("dc.subject.en"));
+	const indiceEsperado = valorDe("dc.description.tableofcontents");
+
+	const resumenEsperado = [];
+	const idiomasResumenEsperados = [];
+	if (resumenEs) {
+		resumenEsperado.push(String(resumenEs).trim());
+		idiomasResumenEsperados.push("spa");
+	}
+	if (resumenEn) {
+		resumenEsperado.push(String(resumenEn).trim());
+		idiomasResumenEsperados.push("eng");
+	}
+	const palabrasEsperadas = palabrasEs.concat(palabrasEn);
+	const idiomasPalabrasEsperados = palabrasEs
+		.map(function () {
+			return "spa";
+		})
+		.concat(
+			palabrasEn.map(function () {
+				return "eng";
+			})
+		);
 
 	const espera = {
 		titulo: "Estrategias lúdicas",
@@ -134,10 +219,22 @@ function migrarLocalStorage(origen, destino) {
 	if (!dniTipo.endsWith(espera.dniTipo)) fallas.push("DNI (tipo)");
 	if (dniValor !== espera.dniValor) fallas.push("DNI (número)");
 	if (derechos !== espera.derechos) fallas.push("Acceso abierto (fix dc.rights)");
+	if (orcidAsesor !== "0000-0002-1694-233X") fallas.push("ORCID del asesor");
+	if (idiomaTitulo !== "spa") fallas.push("idioma del título");
+	if (textosResumen.join("␟") !== resumenEsperado.join("␟")) fallas.push("resumen");
+	if (idiomasResumen.join(",") !== idiomasResumenEsperados.join(",")) fallas.push("idiomas del resumen");
+	if (palabras.join("␟") !== palabrasEsperadas.join("␟")) fallas.push("palabras clave");
+	if (idiomasPalabras.join(",") !== idiomasPalabrasEsperados.join(",")) {
+		fallas.push("idiomas de las palabras clave");
+	}
+	if (indice !== String(indiceEsperado || "").trim()) fallas.push("índice de contenidos");
+	if (idiomaDelIndice !== "spa") fallas.push("idioma del índice");
 	if (fallas.length) {
 		throw new Error("❌ campos sin llenar o incorrectos: " + fallas.join(", "));
 	}
-	console.log("  ✅ relleno: título, autor, DNI y 'Acceso abierto'");
+	console.log("  ✅ relleno: título, autor, DNI, ORCID del asesor y 'Acceso abierto'");
+	console.log("  ✅ resumen y palabras clave con su idioma por fila (" + idiomasResumen.join(", ") + ")");
+	console.log("  ✅ índice de contenidos en su textarea (idioma español)");
 
 	// --- 2. Depositar: timestamp ---
 	// Precondición: el wrapper guarda el envío en curso cuando termina de
@@ -297,6 +394,12 @@ function migrarLocalStorage(origen, destino) {
 		"el mock no sirvió el botón de ficha con dos autores"
 	);
 	docDos.getElementById("btn-publicar-ficha-dos").click();
+	// El trámite de dos autores es un trámite NUEVO: el clic en
+	// Depositar solo lleva hora si el envío en curso es el de este
+	// trámite (US-07). Se guarda el tramite_id para esperar el registro
+	// correcto: el localStorage todavía trae el envío del trámite
+	// anterior.
+	let tramiteDos = null;
 	await esperar(
 		async () => {
 			const r = await fetch(MOCK + "/api-proxy/ficha-pendiente");
@@ -304,11 +407,16 @@ function migrarLocalStorage(origen, destino) {
 			const sobre = await r.json();
 			const ficha = sobre.ficha || {};
 			const autores = (ficha.extraidos || []).find((e) => e.campo === "dc.contributor.author");
-			return autores && Array.isArray(autores.valor) && autores.valor.length === 2;
+			if (!autores || !Array.isArray(autores.valor) || autores.valor.length !== 2) return false;
+			tramiteDos = sobre.tramite_id || null;
+			return true;
 		},
 		8000,
 		"la ficha de dos autores nunca llegó al buzón"
 	);
+	if (!tramiteDos) {
+		throw new Error("❌ la ficha de dos autores llegó al buzón sin tramite_id");
+	}
 
 	const domDos2 = await nuevaPagina("/mock/submit");
 	ejecutarUserscript(domDos2);
@@ -355,9 +463,22 @@ function migrarLocalStorage(origen, destino) {
 	// v1.14.0). El papeleo necesita un depósito confirmado del trámite
 	// actual: por eso el clic en Depositar y la confirmación se repiten
 	// con la ficha de dos autores.
+	//
+	// El registro del envío se escribe cuando el relleno termina
+	// (microtask). El clic no puede ganarle a esa cola: si se adelanta,
+	// el localStorage todavía trae el envío del trámite ANTERIOR y el
+	// timestamp no se registra (fallo intermitente).
+	await esperar(
+		() => {
+			const registro = leerEnvio(domDos2);
+			return registro && registro.tramite_id === tramiteDos;
+		},
+		5000,
+		"el envío en curso del trámite de dos autores nunca quedó registrado"
+	);
 	docDos2.getElementById("deposit").click();
 	await dormir(400);
-	const envioDos = JSON.parse(domDos2.window.localStorage.getItem("vb:vb_envio") || "null");
+	const envioDos = leerEnvio(domDos2);
 	if (!envioDos || !envioDos.timestamp) {
 		throw new Error("❌ el clic en Depositar no registró el timestamp del trámite de dos autores");
 	}

@@ -703,6 +703,31 @@ def test_seleccion_invalida_se_detecta():
     assert any("seleccion" in h and "ultima" in h for h in hallazgos)
 
 
+@pytest.mark.parametrize("modo", ["texto", "lista", "indice"])
+def test_modo_de_extraccion_valido_no_produce_hallazgo(modo):
+    hallazgos = _hallazgos(_regla_extraccion(modo=modo))
+    assert not hallazgos
+
+
+def test_modo_de_extraccion_invalido_se_detecta():
+    """Un `modo` con typo haria que la captura no devuelva nada."""
+    hallazgos = _hallazgos(_regla_extraccion(modo="indic"))
+    assert any("modo" in h and "indic" in h for h in hallazgos)
+
+
+def test_modo_indice_rechaza_claves_que_ignora():
+    """`modo: indice` lee el índice del DOCX: un `filtro` o un `seccion`
+    se descartan en silencio, así que el linter los reporta."""
+    for clave in ("filtro", "seccion", "seleccion", "etiqueta", "unir"):
+        hallazgos = _hallazgos(_regla_extraccion(modo="indice", **{clave: "x"}))
+        assert any("indice" in h and clave in h for h in hallazgos), clave
+
+
+def test_modo_indice_admite_su_clave_propia():
+    hallazgos = _hallazgos(_regla_extraccion(modo="indice", regex_indice=r"^indice$"))
+    assert not hallazgos
+
+
 # M7/VA-15: medición del dibujo en `imagen`
 # ---------------------------------------------------------------------------
 
@@ -744,6 +769,46 @@ def test_imagen_con_clave_desconocida_se_detecta():
     """Un typo (`tolerancia`) desactivaría la tolerancia en silencio."""
     hallazgos = _hallazgos(_regla_imagen(ancho_cm=6.73, alto_cm=4.84, tolerancia=0.1))
     assert any("tolerancia" in h for h in hallazgos)
+
+
+# patron_texto: claves y unidad (RN-02 / revisión del PR #134)
+# ---------------------------------------------------------------------------
+
+
+def _regla_patron(**config) -> dict:
+    """Regla mínima de `patron_texto` para probar el linter."""
+    base = {
+        "id": "patron_x",
+        "tipo": "patron_texto",
+        "severidad": "error",
+        "descripcion": "patrón de prueba",
+    }
+    cfg = {
+        "parte": "document",
+        "xpath": "//w:body/w:p",
+        "patron": "^[A-Z]+$",
+        "comparacion": "fullmatch",
+    }
+    cfg.update(config)
+    return {**base, "patron_texto": cfg}
+
+
+def test_patron_texto_con_clave_desconocida_se_detecta():
+    """Un typo en `unidad` caería en `run` en silencio (revisión PR #134)."""
+    hallazgos = _hallazgos(_regla_patron(unidade="nodo"))
+    assert any("unidade" in h for h in hallazgos)
+
+
+def test_patron_texto_con_claves_validas_no_produce_hallazgo():
+    hallazgos = _hallazgos(
+        _regla_patron(
+            contexto="caratula",
+            coincidencia="todos",
+            ignore_case=False,
+            unidad="nodo",
+        )
+    )
+    assert hallazgos == []
 
 
 # M8/VA-16: sub-configuración `validar_orcid` de `hipervinculo_texto`

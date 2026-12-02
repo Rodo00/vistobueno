@@ -389,11 +389,13 @@ class TestDosFases:
         assert resumen["total_evaluadas"] == 2
         assert resumen["reglas_no_aplicables"] == 1
 
-    def test_el_documento_bueno_cuenta_44_de_54(self):
+    def test_el_documento_bueno_cuenta_44_de_56(self):
         """Guarda sobre el YAML real: el documento bueno es un plan
-        cuantitativo, así que no se evalúan las 10 reglas de otros tipos (los
+        cuantitativo, así que no se evalúan las 11 reglas de otros tipos (los
         2 esquemas alternativos, los mínimos de referencias/anexos de
-        cualitativo y revisión, y la carátula del Proyecto)."""
+        cualitativo y revisión, y la carátula del Proyecto), más folio_caratula
+        que es n/a cuando el primer sectPr declara titlePg. La nueva regla
+        numeracion_secuencia_paginas sí aplica (hay índice con páginas)."""
         from docx_factory import compilar_docx, configuracion_base  # noqa: E402
 
         path = compilar_docx(configuracion_base())
@@ -402,9 +404,9 @@ class TestDosFases:
         finally:
             Path(path).unlink(missing_ok=True)
         rep = build_report(res)
-        assert rep["resumen"]["total_evaluadas"] == 44
-        assert rep["resumen"]["reglas_no_aplicables"] == 10
-        assert len(rep["resultados"]) == 44
+        assert rep["resumen"]["total_evaluadas"] == 45
+        assert rep["resumen"]["reglas_no_aplicables"] == 11
+        assert len(rep["resultados"]) == 45
         assert rep["semaforo"] == "verde"
 
     def test_orden_del_yaml_se_conserva(self):
@@ -489,12 +491,16 @@ class TestSinCambioDeComportamiento:
             res = validate_docx(path, load_rules(str(RUTA_REGLAS)))
         finally:
             Path(path).unlink(missing_ok=True)
-        assert len(res) == 54
-        assert {r.rule_id for r in res if not r.aplicable} == TIPO_ESPECIFICAS - {
-            "estructura_tinv_cuantitativo",
-            "referencias_minimo_cuantitativo",
-            "anexos_minimos_cuantitativo",
-        }
+        assert len(res) == 56
+        esperados_no_aplicables = (
+            TIPO_ESPECIFICAS
+            - {
+                "estructura_tinv_cuantitativo",
+                "referencias_minimo_cuantitativo",
+                "anexos_minimos_cuantitativo",
+            }
+        ) | {"folio_caratula"}
+        assert {r.rule_id for r in res if not r.aplicable} == esperados_no_aplicables
 
     def test_plantilla_oficial_no_reporta_esquemas_imposibles(self):
         """Los errores imposibles de corregir desaparecieron: la plantilla es
@@ -512,7 +518,7 @@ class TestSinCambioDeComportamiento:
         if not base.exists():
             pytest.skip("las plantillas de recursos/ no están disponibles en este entorno")
         res = validate_docx(str(base), load_rules(str(RUTA_REGLAS)))
-        assert len(res) == 54
+        assert len(res) == 56
         fallidos = {r.rule_id for r in res if not r.passed and r.severity.value == "error"}
         assert not fallidos & TIPO_ESPECIFICAS
         assert fallidos == {"palabras_clave_minimo", "caratula_titulo_negrita_mixta"}
@@ -527,17 +533,21 @@ class TestSinCambioDeComportamiento:
         marca a propósito. NM-02 añade los dos bloques de FACULTAD/ESCUELA en
         4 de las 5; el patrón del asesor ya no suma un error espurio porque
         evalúa el párrafo del nombre. La evaluación es orientativa; no es un
-        bug.
+        bug. RN-08 evalúa el índice automático y avisa si un título guardado
+        en el índice no coincide con el título del manuscrito.
         """
         base = self._ruta_plantilla(nombre)
         if not base.exists():
             pytest.skip("las plantillas de recursos/ no están disponibles en este entorno")
         res = validate_docx(str(base), load_rules(str(RUTA_REGLAS)))
         errores = {r.rule_id for r in res if not r.passed and r.severity.value == "error"}
-        warnings = [r for r in res if not r.passed and r.severity.value == "warning"]
+        warnings = {r.rule_id for r in res if not r.passed and r.severity.value == "warning"}
+        secuencia = next(r for r in res if r.rule_id == "numeracion_secuencia_paginas")
         esperados = self.ERRORES_BASE if nombre == self.PLANTILLAS[0] else self.ERRORES_NM_02
         assert errores == esperados, sorted(errores)
-        assert len(warnings) == 9, [r.rule_id for r in warnings]
+        assert len(warnings) == 10, sorted(warnings)
+        assert {"indice_subdivisiones", "indice_apunta_secciones"} <= warnings
+        assert secuencia.aplicable and secuencia.passed
         assert build_report(res)["semaforo"] == "rojo"
 
 
@@ -1367,7 +1377,7 @@ class TestReglaDeteccionEnElYaml:
         assert reglas["reglas"][0]["id"] == "deteccion_tipo_documento"
 
     def test_total_de_reglas(self):
-        assert len(load_rules(str(RUTA_REGLAS))["reglas"]) == 54
+        assert len(load_rules(str(RUTA_REGLAS))["reglas"]) == 56
 
     def test_severidad_warning(self):
         assert _regla_deteccion()["severidad"] == "warning"

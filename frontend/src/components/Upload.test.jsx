@@ -12,9 +12,9 @@ const ARCHIVO_DOCX = new File(
   { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }
 )
 
-function seleccionarArchivo(container) {
+function seleccionarArchivo(container, archivo = ARCHIVO_DOCX) {
   const input = container.querySelector('#file-input')
-  fireEvent.change(input, { target: { files: [ARCHIVO_DOCX] } })
+  fireEvent.change(input, { target: { files: [archivo] } })
 }
 
 describe('Upload — envío con Enter', () => {
@@ -169,7 +169,7 @@ describe('Upload — límite de peticiones (429) y timeout', () => {
     // El mensaje del servidor se conserva tal cual.
     expect(screen.getByText(/Demasiadas peticiones de validación seguidas\./i)).toBeInTheDocument()
     // La espera real y la hora exacta: 223 s = 3 min 43 s.
-    expect(screen.getByText(/Faltan 3 min 43 s\. Podrá reintentar a las \d{2}:\d{2}\./)).toBeInTheDocument()
+    expect(screen.getByText(/Faltan 3 min 43 s\. Podrá reintentar a las \d{2}:\d{2}:\d{2}\./)).toBeInTheDocument()
     // Mientras hay espera, el botón de validar queda deshabilitado.
     expect(screen.getByRole('button', { name: /Validar documento/i })).toBeDisabled()
   })
@@ -261,6 +261,71 @@ describe('Upload — límite de peticiones (429) y timeout', () => {
     expect(screen.queryByText(/Podrá reintentar a las/i)).not.toBeInTheDocument()
     // Sin espera activa, el operador puede reintentar cuando quiera.
     expect(screen.getByRole('button', { name: /Validar documento/i })).not.toBeDisabled()
+  })
+
+  it('espera el hash del archivo enviado aunque haya otro archivo del mismo nombre', async () => {
+    const archivos = ['a', 'b'].map((contenido) => {
+      const file = new File([contenido], 'tesis.docx')
+      file.arrayBuffer = async () => new Uint8Array([contenido.charCodeAt(0)]).buffer
+      return file
+    })
+    let resolver
+    vi.stubGlobal('crypto', { subtle: { digest: vi.fn((_, buffer) => {
+      const byte = new Uint8Array(buffer)[0]
+      if (byte === 97) return Promise.resolve(new Uint8Array(32).fill(byte).buffer)
+      return new Promise((resolve) => { resolver = resolve })
+    }) } })
+    try {
+      const onValidated = vi.fn()
+      globalThis.fetch = vi.fn().mockResolvedValue({
+        ok: true, json: async () => ({ semaforo: 'verde' }),
+      })
+      const { container } = render(<Upload onValidated={onValidated} apiUrl="" />)
+      seleccionarArchivo(container, archivos[0])
+      seleccionarArchivo(container, archivos[1])
+      fireEvent.submit(container.querySelector('form'))
+      await waitFor(() => expect(globalThis.fetch).toHaveBeenCalledTimes(1))
+      expect(onValidated).not.toHaveBeenCalled()
+      resolver(new Uint8Array(32).fill(98).buffer)
+      await waitFor(() => expect(onValidated).toHaveBeenCalledWith({ semaforo: 'verde' }, '62'.repeat(32)))
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('dejar la pantalla cancela la espera local e ignora el resultado', async () => {
+    let resolver
+    let signal
+    globalThis.fetch = vi.fn((_, opciones) => {
+      signal = opciones.signal
+      return new Promise((resolve) => { resolver = resolve })
+    })
+    const onValidated = vi.fn()
+    const { container, unmount } = render(<Upload onValidated={onValidated} apiUrl="" />)
+    seleccionarArchivo(container)
+    fireEvent.submit(container.querySelector('form'))
+    await waitFor(() => expect(globalThis.fetch).toHaveBeenCalledOnce())
+    unmount()
+    expect(signal.aborted).toBe(true)
+    resolver({ ok: true, json: async () => ({ semaforo: 'verde' }) })
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(onValidated).not.toHaveBeenCalled()
+  })
+
+  it('el timeout también cubre el cuerpo de la respuesta', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    globalThis.fetch = vi.fn(async (_, { signal }) => ({
+      ok: true,
+      json: () => new Promise((_, reject) => {
+        signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))
+      }),
+    }))
+    const { container } = render(<Upload onValidated={() => {}} apiUrl="" />)
+    seleccionarArchivo(container)
+    fireEvent.submit(container.querySelector('form'))
+    await vi.advanceTimersByTimeAsync(120000)
+    expect(await screen.findByText(/El servidor tardó demasiado/)).toBeInTheDocument()
   })
 
   it('el timeout del navegador avisa que pasaron 2 minutos y conserva el archivo', async () => {

@@ -73,17 +73,17 @@ describe('mensajeEspera / textoEspera', () => {
     const ahora = new Date(2026, 10, 24, 15, 40, 0).getTime()
     const info = mensajeEspera(134, ahora)
     expect(info.faltan).toBe('2 min 14 s')
-    expect(info.hasta).toBe('15:42')
-    expect(textoEspera(134, ahora)).toBe('Faltan 2 min 14 s. Podrá reintentar a las 15:42.')
+    expect(info.hasta).toBe('15:42:14')
+    expect(textoEspera(134, ahora)).toBe('Faltan 2 min 14 s. Podrá reintentar a las 15:42:14.')
   })
 
   it('horaDeReintento usa formato 24 h', () => {
-    expect(horaDeReintento(new Date(2026, 10, 24, 9, 5, 0).getTime())).toBe('09:05')
+    expect(horaDeReintento(new Date(2026, 10, 24, 9, 5, 0).getTime())).toBe('09:05:00')
   })
 
   it('textoEsperaHasta descuenta sobre el momento límite', () => {
     const ahora = new Date(2026, 10, 24, 15, 40, 0).getTime()
     const limite = ahora + 134 * 1000
-    expect(textoEsperaHasta(limite, ahora)).toBe('Faltan 2 min 14 s. Podrá reintentar a las 15:42.')
+    expect(textoEsperaHasta(limite, ahora)).toBe('Faltan 2 min 14 s. Podrá reintentar a las 15:42:14.')
   })
 })

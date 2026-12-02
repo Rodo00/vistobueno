@@ -110,7 +110,7 @@ Verifica atributos de nodos o su presencia vía XPath.
 ```yaml
 atributo_xml:
   parte: document | footer | header     # defecto: document
-  contexto: todos | cuerpo | cuerpo_prosa | seccion_cuerpo | caratula  # defecto: todos
+  contexto: todos | cuerpo | cuerpo_prosa | seccion_cuerpo | caratula | titulos_preliminares
   xpath: //w:sectPr[1]/w:pgSz
   atributo: "@w:w"                      # solo para comparaciones de valor
   comparacion: eq | all_eq | contains | exists | not_exists
@@ -125,14 +125,18 @@ atributo_xml:
   apunta al primero.
 - `eq` compara el primer valor del atributo; `all_eq` todos; `contains`
   subcadena (con `ignore_case`).
-- `tolerancia` (entero, opcional) permite `eq`/`all_eq` numéricos con un
+- `tolerancia` (número, opcional) permite `eq`/`all_eq` numéricos con un
   desvío máximo: el valor cumple si `|valor - esperado| <= tolerancia`.
   Se usa p. ej. en `sangria_parrafo` (esperado 720 twips, tolerancia 12) para
-  aceptar los 708/709 twips (~1.25 cm) de las plantillas oficiales. Si el
-  valor o el esperado no son numéricos, se compara por igualdad exacta.
+  aceptar los 708/709 twips (~1.25 cm) de las plantillas oficiales. El PR #138
+  propone aplicarla a los márgenes: 1417.32 twips con tolerancia de 1 twip
+  acepta 1417 y 1418.
+  Si el valor o el esperado no son numéricos, se compara por igualdad exacta.
 - `contexto: cuerpo` restringe la consulta al cuerpo real (entre el heading
   "Introducción" y el de "Referencias"/"Bibliografía"/"Anexos") y excluye
   títulos, párrafos vacíos y líneas de caption `Nota.`/`Fuente.`.
+- `contexto: titulos_preliminares` selecciona encabezados de nivel superior
+  anteriores a la Introducción. `indice_subdivisiones` usa este contexto.
 - `contexto: cuerpo_prosa` es un subconjunto de `cuerpo` que además excluye
   ítems de lista (`w:numPr` directo o estilo cuyo `w:name` sea
   `List Paragraph`), títulos de tabla y figura (estilo cuyo `w:name` contenga
@@ -181,10 +185,17 @@ patron_texto:
   coincidencia: todos | alguno | ninguno   # defecto: todos
   comparacion: regex | fullmatch           # defecto: regex (search)
   ignore_case: false
+  unidad: run | nodo                       # defecto: run
 ```
 
 - `todos`: todos los nodos `w:t` deben matchear.
 - `alguno` / `ninguno`: al menos uno / ninguno.
+- `unidad: run` mide cada `w:t` por separado (semántica legacy).
+  `unidad: nodo` reúne con `text_of()` todo el texto del nodo seleccionado;
+  se usa cuando la propiedad es del bloque completo (por ejemplo, que el
+  nombre del autor tenga mayúsculas y minúsculas aunque Word lo parta en
+  varios runs). Un valor distinto —o una clave mal escrita— se rechaza al
+  cargar el DSL, para no caer en `run` en silencio.
 
 ### 3. `lista_texto` → `AnalizadorLista`
 
@@ -541,6 +552,31 @@ nota_pie:
 Usado por la regla *notas_al_pie_consistencia* (warning, estándar Word;
 el manual no la regula).
 
+### 13b. `pie_efectivo` → `AnalizadorPieEfectivo` (RN-01)
+
+Comprueba si el **pie efectivo de la primera sección** imprime un número de
+página en la carátula.
+
+```yaml
+pie_efectivo:
+  parte: document
+  contexto: todos
+  xpath: //w:sectPr[1]
+  n_a_si_sin_nodos: true
+  footer_xpath: //w:instrText[contains(concat(' ', normalize-space(.), ' '), ' PAGE ')]
+```
+
+- Inspecciona el **primer** `w:sectPr` del documento (no cualquier `sectPr`).
+- Si declara `w:titlePg` activo (sin `w:val="0"`/`"false"`/`"off"`), el pie
+  efectivo es `first` y la regla se declara **n/a**: la carátula está cubierta
+  por `caratula_no_se_enumera` (severidad `error`).
+- Si no declara `titlePg`, el pie efectivo es `default`. Comprueba si algún pie
+  del paquete contiene un campo `PAGE`: si lo hay, Word lo imprime en la
+  carátula y la regla falla como aviso (`warning`).
+- `n_a_si_sin_nodos: true` permite declarar n/a cuando no hay `sectPr`.
+
+Usado por la regla *folio_caratula* (warning, Manual párr. 184; RN-01).
+
 ### 14. `toc_apunta` → `AnalizadorTocApunta` (F2 ítem 11)
 
 Verifica que cada entrada del **índice de contenidos** apunte a una sección
@@ -586,6 +622,41 @@ toc_numeracion:
 - Sin región de índice → la regla **pasa (n/a)**.
 
 Usado por la regla *indice_numeracion_jerarquica* (warning, Manual párr. 194).
+
+### 15b. `numeracion_paginas` → `AnalizadorNumeracionPaginas` (RN-08)
+
+Valida la **secuencia de números de página** que imprime el índice de
+contenidos:
+
+```yaml
+numeracion_paginas:
+  operacion: secuencia_paginas
+  regex_indice: "^indice(\\s+de\\s+contenidos)?$"
+```
+
+- Se leen las entradas de la región de contenidos. En un control de Word
+  de la galería `Table of Contents` se incluyen los párrafos con estilo
+  `TOC1` a `TOC9` o `TDC1` a `TDC9`.
+- Se lee el último token como número de página. Se admiten tabuladores y
+  sufijos pegados. Un dígito separado puede pertenecer al título.
+- Cada página debe ser un romano canónico en minúsculas (`vii`, `xii`)
+  o un arábigo positivo (`13`, `115`). Un valor inválido produce
+  `paginas_invalidas`.
+- **Invariante 2 — orden no-decreciente:** los romanos van antes que los
+  arábigos, y dentro de cada grupo el valor no disminuye. Un romano después de
+  un arábigo falla con `roman_despues_arabigo`; un arábigo menor que el
+  anterior falla con `arabigo_decreciente`.
+- **Invariante 3 — transición:** el primer arábigo debe ser el último romano
+  más uno. Si no, falla con `transicion_invalida`.
+- Si ninguna entrada imprime página, la regla no aplica. Si solo algunas
+  imprimen página, se informa `entradas_sin_pagina`.
+
+Con un solo sistema de numeración se verifica el orden. Para comprobar
+la página real de cada título, actualizar el campo y revisar el índice en
+Word.
+
+Usado por la regla *numeracion_secuencia_paginas* (warning, Manual párr. 139-140;
+RN-08).
 
 ---
 
@@ -697,7 +768,7 @@ del cuerpo y de la carátula.
 ```yaml
 formato_efectivo:
   parte: document
-  contexto: cuerpo | cuerpo_prosa | caratula | todos | seccion_cuerpo   # defecto: todos
+  contexto: cuerpo | cuerpo_prosa | manuscrito | caratula | todos | seccion_cuerpo
   sujeto: run | parrafo                                  # defecto: run
   parrafo_xpath: //w:body//w:p
   propiedad: w:rFonts/@w:ascii    # o un toggle: w:b
@@ -752,9 +823,15 @@ propio `parrafo_xpath`; el analizador no los exime por sí mismo.
 `contexto: cuerpo_prosa` es el subconjunto de prosa de `cuerpo`: además de
 los títulos, excluye listas (`w:numPr` o estilo `List Paragraph`), captions
 de tabla y figura (estilo `Caption`) y leyendas (`---: ...`). Se usa en
-`alineacion_cuerpo`, porque el manual solo justifica el texto continuo;
-`fuente_principal`, `tamano_cuerpo` e `interlineado` siguen con
-`contexto: cuerpo` para revisar también listas y títulos.
+`alineacion_cuerpo`, porque el manual solo justifica el texto continuo.
+`tamano_cuerpo` e `interlineado` usan `contexto: cuerpo`.
+
+`contexto: manuscrito` selecciona la prosa de la carátula, los preliminares,
+el cuerpo, las referencias y los anexos. Incluye listas. Excluye tablas,
+títulos de sección, leyendas de tabla o figura y entradas generadas del
+índice. Una nota APA se excluye si empieza con «Nota.» o «Fuente.» y está
+asociada a una tabla, figura o leyenda anterior. `fuente_principal` usa
+este contexto.
 
 ---
 
@@ -768,7 +845,7 @@ de tabla y figura (estilo `Caption`) y leyendas (`---: ...`). Se usa en
 | `validator/compilador.py` | `CompilerDSL`, `ReglaCompilada`, `AutomataSecuencia`, `GramaticaEstructuraAnalizador`, `AutomataPila` | Compila el YAML DSL → analizadores y produce `List[RuleResult]` |
 | `validator/engine.py` | `validate_docx` (modificado) | Detecta el formato (DSL vs legacy) y delega |
 | `reglas_dsl_ejemplo.yaml` | — | Archivo de ejemplo completo del formato DSL |
-| `reglas_unt.yaml` | — | 54 reglas de producción, incluidas `deteccion_tipo_documento` y `track_changes_sin_resolver` |
+| `reglas_unt.yaml` | — | 56 reglas de producción, incluidas `deteccion_tipo_documento` y `track_changes_sin_resolver` |
 | `reglas_unt_pendientes.yaml` | — | 5 estructuras implementadas y **sin** probar contra documentos reales (no hay plantillas de esos tipos); no lo carga la API |
 
 ---

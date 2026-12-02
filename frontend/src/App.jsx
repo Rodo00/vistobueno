@@ -3,6 +3,7 @@ import Upload from './components/Upload'
 import Report from './components/Report'
 import ErrorBoundary from './components/ErrorBoundary'
 import FichaDeposito from './components/FichaDeposito'
+import Configuracion from './components/Configuracion'
 
 // API base URL:
 // - Default '' = mismo origen (funciona con el proxy de Vite en `npm run dev`).
@@ -60,22 +61,22 @@ function DarkModeToggle() {
 
 function App() {
   const [reportData, setReportData] = useState(null)
-  // Identidad del archivo validado (nombre, tamaño y hash del contenido):
-  // la ficha de depósito la usa para que el resguardo del navegador no se
-  // confunda entre dos documentos con el mismo nombre.
-  const [identidadArchivo, setIdentidadArchivo] = useState(null)
+  const [hashArchivo, setHashArchivo] = useState('')
   // Vista actual: 'carga' (subir archivo), 'reporte' o 'ficha' (semana 8).
   const [vista, setVista] = useState('carga')
   const volverACarga = () => {
     setReportData(null)
-    setIdentidadArchivo(null)
+    setHashArchivo('')
     setVista('carga')
   }
-  const currentView = vista === 'ficha' && reportData ? (
+  const localhost = /^(localhost|127(?:\.\d{1,3}){3}|\[::1\])$/.test(window.location.hostname)
+  const currentView = vista === 'configuracion' ? (
+    <Configuracion onBack={volverACarga} />
+  ) : vista === 'ficha' && reportData ? (
     <FichaDeposito
       data={reportData}
       apiUrl={API_BASE_URL}
-      archivo={identidadArchivo}
+      hashArchivo={hashArchivo}
       onBack={() => setVista('reporte')}
     />
   ) : reportData ? (
@@ -86,9 +87,9 @@ function App() {
     />
   ) : (
     <Upload
-      onValidated={(data, archivo) => {
+      onValidated={(data, hash) => {
         setReportData(data)
-        setIdentidadArchivo(archivo ?? null)
+        setHashArchivo(hash ?? '')
         setVista('reporte')
       }}
       apiUrl={API_BASE_URL}
@@ -105,7 +106,12 @@ function App() {
             <div className="sub">FECyC · Universidad Nacional de Trujillo</div>
           </div>
         </div>
-        <DarkModeToggle />
+        <div className="encabezado-acciones">
+          {localhost && vista === 'carga' && (
+            <button className="btn-vista" onClick={() => setVista('configuracion')}>Configuración</button>
+          )}
+          <DarkModeToggle />
+        </div>
       </header>
       {/* Límite de error: un fallo de render (bug propio) muestra un aviso con
           salida a la carga en vez de dejar la pantalla en blanco. */}

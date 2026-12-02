@@ -32,21 +32,16 @@ export const hashDeArchivo = async (file) => {
 // espera NO cancela el trabajo del servidor: solo deja de esperarlo.
 export const TIMEOUT_VALIDACION_MINUTOS = 2
 
-// Segundos que espera el backend antes de admitir otra validación (valor por
-// defecto de la etiqueta Retry-After cuando la cabecera no es utilizable).
-// NO se usa para inventar un plazo: si el servidor no manda la cabecera, la
-// pantalla muestra su mensaje y nada más.
-export const RETRY_AFTER_POR_DEFECTO = null
-
 // Lee la cabecera `Retry-After` (segundos) de una respuesta. Devuelve null
 // si no viene o si no es un número entero utilizable.
 export const leerRetryAfter = (res) => {
   if (!res?.headers || typeof res.headers.get !== 'function') return null
   const bruto = res.headers.get('Retry-After')
   if (bruto === null || bruto === undefined || bruto === '') return null
-  const valor = Number(String(bruto).trim())
-  if (!Number.isFinite(valor) || valor <= 0) return null
-  return Math.floor(valor)
+  const texto = String(bruto).trim()
+  if (!/^\d+$/.test(texto)) return null
+  const valor = Number(texto)
+  return Number.isSafeInteger(valor) && valor > 0 && Number.isFinite(new Date(Date.now() + valor * 1000).getTime()) ? valor : null
 }
 
 // "2 min 14 s" / "45 s" / "3 min" (para el operador: la espera real).
@@ -59,13 +54,14 @@ export const formatearEspera = (segundos) => {
   return `${minutos} min ${resto} s`
 }
 
-// Hora local en que se podrá reintentar (HH:MM, 24 h).
+// Hora local en que se podrá reintentar (HH:MM:SS, 24 h).
 export const horaDeReintento = (momentoMs) => {
   const momento = new Date(momentoMs)
   if (Number.isNaN(momento.getTime())) return ''
   const hh = String(momento.getHours()).padStart(2, '0')
   const mm = String(momento.getMinutes()).padStart(2, '0')
-  return `${hh}:${mm}`
+  const ss = String(momento.getSeconds()).padStart(2, '0')
+  return `${hh}:${mm}:${ss}`
 }
 
 // Texto de la espera: cuánto falta y a qué hora se puede reintentar.

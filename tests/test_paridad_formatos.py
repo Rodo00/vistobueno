@@ -48,8 +48,16 @@ def _run(texto: str, rpr_inner: str = "") -> str:
     return f'<w:r>{rpr}<w:t xml:space="preserve">{texto}</w:t></w:r>'
 
 
+# La fuente de la carátula: el manual la prescribe en cada elemento de la
+# portada (párr. 148-183) y el DSL valida la prosa de todo el manuscrito
+# (RN-15). El motor legacy solo mira el cuerpo, así que no le afecta.
+FUENTE_CARATULA = '<w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman"/>'
+
+
 def _cover_para(texto: str, rpr_inner: str = "", jc: str = "center") -> str:
-    return f'<w:p><w:pPr><w:jc w:val="{jc}"/></w:pPr>{_run(texto, rpr_inner)}</w:p>'
+    return (
+        f'<w:p><w:pPr><w:jc w:val="{jc}"/></w:pPr>{_run(texto, FUENTE_CARATULA + rpr_inner)}</w:p>'
+    )
 
 
 def _cuerpo_para(texto: str, conforme: bool) -> str:
@@ -251,6 +259,11 @@ def _document_xml(conforme: bool, estructura: bool, detectable: bool = False) ->
     for h in subset:
         if not estructura and not detectable and h not in ("INTRODUCCIÓN", "RESULTADOS", "ANEXOS"):
             continue
+        if h == "INTRODUCCIÓN" and conforme:
+            paras.extend(
+                _heading(titulo, 1)
+                for titulo in ("INDICE DE CONTENIDOS", "INDICE DE TABLAS", "INDICE DE FIGURAS")
+            )
         # Título 2/3 si es sub-sección del cuerpo (indentado en el esquema).
         nivel = 3 if h.startswith(("    ", "1.5 ")) else 2 if h.startswith("  ") else 1
         if h in ("DEDICATORIA", "AGRADECIMIENTO"):
@@ -271,12 +284,6 @@ def _document_xml(conforme: bool, estructura: bool, detectable: bool = False) ->
             paras.append(
                 _cuerpo_para("Los resultados muestran una mejora significativa.", conforme)
             )
-
-    # Índices subdivisiones (solo en el documento conforme)
-    if conforme:
-        paras.append(_heading("INDICE DE CONTENIDOS", 1))
-        paras.append(_heading("INDICE DE TABLAS", 1))
-        paras.append(_heading("INDICE DE FIGURAS", 1))
 
     # ── Marcador de sección (fin de preliminares) ───────────
     paras.append(_sect_marker(conforme))
