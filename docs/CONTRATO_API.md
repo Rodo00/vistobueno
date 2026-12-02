@@ -1451,3 +1451,26 @@ se evaluaran 46.
 - Contrato inicial del endpoint `POST /validar`
 - Modelos Pydantic DTO con campos en español
 - Ejemplos JSON para todos los códigos de respuesta
+
+
+## Configuración local del operador
+
+La pantalla de carga abre **Configuración** en el mismo origen de la API.
+La API exige un cliente y un host locales y la cabecera
+`X-VistoBueno-Configuracion: 1`. Las operaciones de escritura requieren
+además un `Origin` que coincida con el de la aplicación.
+
+| Operación | Comportamiento |
+|---|---|
+| `GET /configuracion` | Devuelve el catálogo `campos` y los estados `firma_lista`, `modelo_listo`, `requiere_recuperacion` y `reinicio_pendiente`. Incluye `vigencias_activas` en segundos. |
+| `POST /configuracion/recuperar` | Respalda el archivo local dañado y restaura los valores predeterminados. Conserva el Modelo B cargado si sigue siendo válido. Si el archivo está sano, deja los ajustes intactos. |
+| `PATCH /configuracion` | Guarda un objeto con nombres de ajustes y valores de texto. Envía `null` para quitar un valor guardado. |
+| `POST /configuracion/modelo-b` | Recibe el Modelo B oficial como `archivo` en un formulario multipart. Verifica todos los campos que el generador debe poder rellenar y guarda una copia local. |
+
+Los valores del entorno tienen prioridad. Los ajustes de vigencia se
+aplican al reiniciar. La vigencia del trámite debe ser al menos igual a
+la del autorrelleno. La dirección de Ollama debe tener un puerto válido
+si especifica uno. El catálogo señala los ajustes de arranque,
+compilación y DSpace REST retirado. Los valores de credenciales siempre
+se omiten en la respuesta. Las cuatro operaciones devuelven el mismo
+catálogo cuando terminan correctamente.

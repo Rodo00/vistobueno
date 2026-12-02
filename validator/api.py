@@ -11,6 +11,7 @@ Uso:
 """
 
 import asyncio
+import json
 import logging
 import math
 import os
@@ -47,7 +48,7 @@ from starlette.datastructures import Headers
 from starlette.responses import JSONResponse, PlainTextResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from . import orcid
+from . import configuracion, orcid
 from .api_models import (
     CampoExtraidoFicha,
     CampoManualFicha,
@@ -81,6 +82,8 @@ from .api_models import (
 )
 from .asistente import RespuestaIAInvalida, explicar_y_priorizar
 from .buzon import (
+    TTL_AUTORRELLENO_POR_DEFECTO,
+    TTL_TRAMITE_POR_DEFECTO,
     AutoresNoCoinciden,
     Buzon,
     ConfirmacionInvalida,
@@ -716,7 +719,9 @@ def _modo_adaptativo() -> bool:
     fuga vive dentro de `adquirir()` y nadie lo llama (revisión PR #71,
     M1).
     """
-    return "VISTOBUENO_RATE_LIMIT_MAX" not in os.environ
+    return "VISTOBUENO_RATE_LIMIT_MAX" not in os.environ and not configuracion.valor(
+        "VISTOBUENO_RATE_LIMIT_MAX"
+    )
 
 
 def _ventana_peticiones() -> float | None:
@@ -726,8 +731,8 @@ def _ventana_peticiones() -> float | None:
     defecto del limitador. Rige en los dos modos: el legacy por IP y el
     adaptativo por CPU (revisión PR #71, M2).
     """
-    bruto = os.environ.get("VISTOBUENO_RATE_LIMIT_VENTANA_SEG")
-    if bruto is None:
+    bruto = configuracion.valor("VISTOBUENO_RATE_LIMIT_VENTANA_SEG")
+    if not bruto:
         return None
     try:
         return max(float(bruto), 0.1)
@@ -743,8 +748,8 @@ def _presupuesto_cpu(nombre_var: str, defecto: float) -> float | None:
     emergencia para el operador que necesita papelar sin cortes
     (revisión PR #71, M3).
     """
-    bruto = os.environ.get(nombre_var)
-    if bruto is None:
+    bruto = configuracion.valor(nombre_var)
+    if not bruto:
         return None
     try:
         return max(float(bruto), 0.0)
@@ -760,7 +765,9 @@ def _config_limite_peticiones() -> tuple[int, float]:
         desactiva el límite.
     """
     try:
-        maximo = int(os.environ.get("VISTOBUENO_RATE_LIMIT_MAX", MAXIMO_PETICIONES_DEFAULT))
+        maximo = int(
+            configuracion.valor("VISTOBUENO_RATE_LIMIT_MAX", str(MAXIMO_PETICIONES_DEFAULT))
+        )
     except ValueError:
         maximo = MAXIMO_PETICIONES_DEFAULT
     ventana = _ventana_peticiones()
@@ -1552,26 +1559,22 @@ async def validar(
 # Es la única pieza de estado del servidor: ver docs/CONTRATO_API.md.
 def _ttl_desde_entorno(nombre: str, defecto: float) -> float:
     """Lee un TTL positivo del entorno; un valor inválido no tumba la API."""
-    bruto = (os.environ.get(nombre) or "").strip()
+    bruto = configuracion.valor(nombre).strip()
     if not bruto:
         return defecto
-    try:
-        valor = float(bruto)
-    except ValueError:
+    valor = configuracion.duracion_positiva(bruto)
+    if valor is None:
         logging.getLogger(__name__).warning(
-            "%s='%s' no es un número; se usa %.0f segundos.", nombre, bruto, defecto
-        )
-        return defecto
-    if valor <= 0:
-        logging.getLogger(__name__).warning(
-            "%s=%.0f no es positivo; se usa %.0f segundos.", nombre, valor, defecto
+            "%s no es una duración positiva y finita. Se usa %.0f segundos.", nombre, defecto
         )
         return defecto
     return valor
 
 
-TTL_AUTORRELLENO_SEG = _ttl_desde_entorno("VISTOBUENO_TTL_AUTORRELLENO_SEG", 3600.0)
-TTL_TRAMITE_SEG = _ttl_desde_entorno("VISTOBUENO_TTL_TRAMITE_SEG", 86400.0)
+TTL_AUTORRELLENO_SEG = _ttl_desde_entorno(
+    configuracion.TTL_AUTORRELLENO, TTL_AUTORRELLENO_POR_DEFECTO
+)
+TTL_TRAMITE_SEG = _ttl_desde_entorno(configuracion.TTL_TRAMITE, TTL_TRAMITE_POR_DEFECTO)
 _BUZON = Buzon(
     ttl_autorelleno_segundos=TTL_AUTORRELLENO_SEG,
     ttl_tramite_segundos=TTL_TRAMITE_SEG,
@@ -1892,13 +1895,15 @@ PLANTILLA_CONSTANCIA_POR_DEFECTO = (
 def _ruta_plantilla_constancia() -> Path:
     """Ruta de la plantilla del Modelo B (configurable por entorno)."""
     return Path(
-        os.environ.get("VISTOBUENO_PLANTILLA_CONSTANCIA", str(PLANTILLA_CONSTANCIA_POR_DEFECTO))
+        configuracion.valor(
+            "VISTOBUENO_PLANTILLA_CONSTANCIA", str(PLANTILLA_CONSTANCIA_POR_DEFECTO)
+        )
     )
 
 
 def _firma_operador() -> str:
     """Firma del responsable (columna FIRMA del registro), por entorno."""
-    return os.environ.get("VISTOBUENO_FIRMA", "").strip()
+    return configuracion.firma()
 
 
 def _verificar_tramite_depositado(solicitud: FilaRegistroRequest) -> EstadoTramite:
@@ -2405,6 +2410,104 @@ async def explicar_asistente(
 # ---------------------------------------------------------------------------
 
 FRONTEND_DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"
+
+
+async def _acceso_configuracion(request: Request) -> None:
+    peer = request.client.host if request.client else None
+    host = request.headers.get("host", "")
+    origin = request.headers.get("origin")
+    mismo_origen = f"{request.url.scheme}://{host}"
+    if (
+        not _es_loopback(peer)
+        or not _es_loopback(_host_sin_puerto(host))
+        or request.headers.get("X-VistoBueno-Configuracion") != "1"
+        or (origin != mismo_origen and (origin is not None or request.method != "GET"))
+    ):
+        raise HTTPException(status_code=403, detail="Abra la configuración desde VistoBueno local.")
+
+
+async def _estado_configuracion() -> JSONResponse:
+    try:
+        data = await run_in_threadpool(
+            configuracion.estado,
+            TTL_AUTORRELLENO_SEG,
+            max(TTL_AUTORRELLENO_SEG, TTL_TRAMITE_SEG),
+        )
+    except OSError, ValueError:
+        raise HTTPException(
+            status_code=500, detail="No se pudo leer recursos/configuracion.local.json."
+        ) from None
+    return JSONResponse(data, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/configuracion", dependencies=[Depends(_acceso_configuracion)])
+async def leer_configuracion() -> JSONResponse:
+    """Lista los ajustes y el estado de la constancia sin revelar credenciales."""
+    return await _estado_configuracion()
+
+
+@app.post("/configuracion/recuperar", dependencies=[Depends(_acceso_configuracion)])
+async def recuperar_configuracion() -> JSONResponse:
+    """Respalda una configuración dañada y restaura los valores locales."""
+    try:
+        await run_in_threadpool(configuracion.recuperar)
+    except OSError:
+        raise HTTPException(
+            status_code=500, detail="No se pudo respaldar o recuperar la configuración local."
+        ) from None
+    return await _estado_configuracion()
+
+
+@app.patch("/configuracion", dependencies=[Depends(_acceso_configuracion)])
+async def cambiar_configuracion(request: Request) -> JSONResponse:
+    """Guarda los valores modificados. Un valor nulo restaura el valor local."""
+    body = bytearray()
+    async for piece in request.stream():
+        if len(body) + len(piece) > 64 * 1024:
+            raise HTTPException(status_code=413, detail="La configuración es demasiado grande.")
+        body.extend(piece)
+    try:
+        data = json.loads(body)
+    except ValueError, UnicodeError:
+        data = None
+    if not isinstance(data, dict) or any(
+        value is not None and not isinstance(value, str) for value in data.values()
+    ):
+        raise HTTPException(status_code=422, detail="Los ajustes deben ser textos o valores nulos.")
+    try:
+        await run_in_threadpool(configuracion.guardar, data)
+    except configuracion.ConfiguracionInvalida:
+        raise HTTPException(
+            status_code=409,
+            detail="La configuración está dañada. Vuelva a abrir la pantalla para recuperarla.",
+        ) from None
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from None
+    except OSError:
+        raise HTTPException(
+            status_code=500, detail="No se pudo guardar la configuración."
+        ) from None
+    return await _estado_configuracion()
+
+
+@app.post("/configuracion/modelo-b", dependencies=[Depends(_acceso_configuracion)])
+async def cargar_modelo_b(archivo: UploadFile = File(...)) -> JSONResponse:
+    """Guarda la copia oficial del Modelo B para uso local."""
+    ruta, _ = await _guardar_docx_temporal(archivo)
+    try:
+        await run_in_threadpool(configuracion.guardar_modelo, Path(ruta))
+    except configuracion.ConfiguracionInvalida:
+        raise HTTPException(
+            status_code=409,
+            detail="La configuración está dañada. Vuelva a abrir la pantalla para recuperarla.",
+        ) from None
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from None
+    except OSError:
+        raise HTTPException(status_code=500, detail="No se pudo guardar el Modelo B.") from None
+    finally:
+        Path(ruta).unlink(missing_ok=True)
+    return await _estado_configuracion()
 
 
 def _montar_spa(app: FastAPI, dist_dir: Path = FRONTEND_DIST) -> bool:
