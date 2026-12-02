@@ -609,7 +609,10 @@ def _document_xml(cfg: dict) -> str:
                 _body_para(" ".join(f"resumen{i}" for i in range(cfg["resumen_palabras"])))
             )
             claves = ", ".join(f"clave{i}" for i in range(cfg["palabras_clave_n"]))
-            paras.append(_body_para(f"Palabras clave: {claves}"))
+            # Doble espacio tras los dos puntos: es lo que traen los DOCX
+            # reales («Palabras clave:  Educación, …»).
+            espacio = "  " if cfg.get("palabras_clave_doble_espacio") else " "
+            paras.append(_body_para(f"Palabras clave:{espacio}{claves}"))
             # Párrafos extra dentro de la sección Resumen (por ejemplo, una
             # línea «Keywords:» repetida por el estudiante).
             for texto in cfg.get("resumen_parrafos_extra", []):

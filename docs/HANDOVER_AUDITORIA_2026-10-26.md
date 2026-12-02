@@ -763,7 +763,7 @@ Todos pertenecen a Int1. Esta inspección no cierra defectos ni revierte B2/B7.
 | US-11 | Int1 | parcial | Recuperación de conexión: el botón reintenta y las ventanas son explícitas; falta el plazo de recuperación |
 | US-12 | Int1 | **cerrado** | Invariantes API: atestación, revisión, título, autores y handle estricto |
 | US-13 | Int1 | parcial | Fidelidad del mock y suite: fixture y mock con la estructura real; falta el laboratorio Angular |
-| US-14 | Int1 | **cerrado** | Versión del instalable: 1.2.0 con protocolo 2; el estado anterior se descarta |
+| US-14 | Int1 | **cerrado** | Versión del instalable: 1.3.0 (protocolo 2, como la 1.2.0); el estado anterior se descarta |
 | US-15 | Int1 | **cerrado** | Diagnóstico por campo: cada operación nombra el campo en el resumen |
 | US-16 | Int1 | **cerrado** | HTML no confiable en mock: solo `textContent` |
 | US-17 | Int1 | **cerrado** | Conciliar DSpace y ficha canónica antes del papeleo: conciliación con revisión que invalida la confirmación |

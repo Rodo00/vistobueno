@@ -1709,11 +1709,22 @@ class AnalizadorExtraccion(Analizador):
             elegida = next((p for p in piezas if self._limpiar(p)), None)
             piezas = [elegida] if elegida is not None else piezas[:1]
         # Con `seccion` los tokens no traen su nodo; para poder publicar la
-        # página se resuelve el `w:p` por texto exacto (mapa por texto).
+        # página se resuelve el `w:p` por texto (mapa por texto colapsado).
         if sec and piezas:
             mapa = self._mapa_nodos(extracted)
-            piezas = [(txt, mapa.get(txt)) for txt, _ in piezas]
+            piezas = [(txt, mapa.get(self._clave_nodo(txt))) for txt, _ in piezas]
         return piezas
+
+    @staticmethod
+    def _clave_nodo(texto: str) -> str:
+        """Clave con la que se indexa y se busca un párrafo en el mapa.
+
+        El texto se colapsa: en un DOCX real hay párrafos con doble
+        espacio («Palabras clave:  Educación, …»), tabulador o salto de
+        línea. Sin colapsar, el mapa y la búsqueda usarían claves
+        distintas y la captura perdería la página de origen.
+        """
+        return re.sub(r"\s+", " ", texto).strip()
 
     @staticmethod
     def _mapa_nodos(extracted: ExtractedDocx) -> dict[str, object]:
@@ -1724,7 +1735,7 @@ class AnalizadorExtraccion(Analizador):
         except ValueError:
             return mapa
         for n in nodos:
-            clave = re.sub(r"\s+", " ", text_of(n)).strip()
+            clave = AnalizadorExtraccion._clave_nodo(text_of(n))
             if clave and clave not in mapa:
                 mapa[clave] = n
         return mapa

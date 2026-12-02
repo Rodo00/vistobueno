@@ -160,6 +160,28 @@ def test_ficha_incluye_pagina_de_origen():
     assert ficha["dc.subject"]["pagina"] >= 2
 
 
+def test_la_pagina_se_resuelve_aunque_el_parrafo_lleve_doble_espacio():
+    """El mapa de nodos se indexa con el texto colapsado.
+
+    En los DOCX reales la línea «Palabras clave:  Educación, …» lleva dos
+    espacios tras los dos puntos. Con la búsqueda por texto crudo, esa
+    captura perdía la página de origen (`pagina` null) mientras la versión
+    en inglés, con un solo espacio, sí la traía.
+    """
+    cfg = configuracion_base()
+    cfg["palabras_clave_doble_espacio"] = True
+    path = compilar_docx(cfg)
+    try:
+        ficha = _ficha(path)
+    finally:
+        import os
+
+        os.unlink(path)
+
+    assert ficha["dc.subject"]["valor"] == ["clave0", "clave1", "clave2"]
+    assert ficha["dc.subject"]["pagina"] >= 2
+
+
 def test_ficha_es_solo_lectura_no_cambia_semaforo():
     """La captura no altera el veredicto: doc bueno sigue verde con/sin ficha."""
     path = compilar_docx(configuracion_base())
