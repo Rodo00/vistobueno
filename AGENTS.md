@@ -148,7 +148,7 @@ Módulo de IA (asistente del encargado — opt-in, advisory, NUNCA toca el semá
 | **Reglas** | `unt_format_rules_schema.yaml` | 44 reglas, 32 ejecutables (fuente de verdad legacy) |
 | **Reglas DSL (producción)** | `reglas_unt.yaml` | 54 reglas verificables (F1–F6 + F2 ítems 1-3 y 11-12) |
 | **Reglas DSL pendientes** | `reglas_unt_pendientes.yaml` | 5 estructuras implementadas y sin probar; no lo carga la API |
-| **Reglas ficha depósito** | `reglas_ficha.yaml` | 7 capturas (diseño 17): `dc.title`, `dc.contributor.author`, `dc.contributor.advisor`, `dc.description.abstract`, `dc.subject`, `dc.date.issued`, `escuela`; `renati.juror` no se captura fiable. |
+| **Reglas ficha depósito** | `reglas_ficha.yaml` | 11 capturas (diseño 17): `dc.title`, `dc.contributor.author`, `dc.contributor.advisor`, `dc.description.abstract`, `dc.description.abstract.en`, `dc.subject`, `dc.subject.en`, `dc.description.tableofcontents`, `dc.date.issued`, `escuela`, `renati.advisor.orcid`; `renati.juror` no se captura fiable. |
 | **Buzón de ficha** | `validator/buzon.py` | Módulo buzón de ficha (una ranura, TTL 1h), `publicar_ficha`/`leer_ficha`; forma parte del handover v1.7.0. **Acceso restringido al loopback** (403 desde otros equipos) + token compartido opt-in (`VISTOBUENO_API_TOKEN`, solo para peers remotos; el loopback no lo exige); exige **1 worker** (estado en memoria del proceso). |
 | **Constancias** | `validator/constancia.py` | Genera constancias por autor usando plantilla oficial (Modelo B) y MERGEFIELDs a texto plano; forma parte del endpoint `POST /constancia`. |
 | **Userscript de depósito** | `tools/dspace-fill/` | Rellena el formulario oficial de DSpace desde la ficha del buzón (`GM_xmlhttpRequest` con `@connect localhost`, auto-relleno gated con toast, timestamp del clic Depositar, reporte del handle del ítem). Artefacto instalable en `dist/` (commiteado, el CI verifica drift), núcleo puro testeado en node con jsdom; ensayo general con `nix run .#mock-dspace` (checklist en `dev/mock-dspace/README.md`) y de un comando con `nix run .#test-ficha-deposito` (driver jsdom en `dev/e2e_ensayo.js`). **Al modificar el userscript, incrementar `@version` en el encabezado del `dist/` y mantenerlo sincronizado con los cambios.** |
@@ -504,7 +504,7 @@ vistobueno/
 ├── unt_format_rules_schema.yaml       # 44 reglas de formato (fuente de verdad legacy)
 ├── reglas_unt.yaml                    # Reglas en formato DSL (54 reglas)
 ├── reglas_unt_pendientes.yaml         # 5 estructuras pendientes, sin probar
-├── reglas_ficha.yaml                  # 7 capturas de la ficha de depósito (diseño 17)
+├── reglas_ficha.yaml                  # 11 capturas de la ficha de depósito (diseño 17)
 ├── reglas_dsl_ejemplo.yaml            # Ejemplo de reglas DSL
 ├── validator/
 │   ├── __init__.py                    # Docstring del paquete
@@ -697,7 +697,7 @@ Al revisar un PR, verificar que:
 
 | Módulo | Archivo | Responsabilidad |
 |--------|---------|-----------------|
-| **Reglas ficha depósito** | `reglas_ficha.yaml` | 7 capturas para el formulario de DSpace (diseño 17): `dc.title`, `dc.contributor.author`, `dc.contributor.advisor`, `dc.description.abstract`, `dc.subject`, `dc.date.issued`, `escuela`. `renati.juror` no se captura fiable. |
+| **Reglas ficha depósito** | `reglas_ficha.yaml` | 11 capturas para el formulario de DSpace (diseño 17): `dc.title`, `dc.contributor.author`, `dc.contributor.advisor`, `dc.description.abstract`, `dc.description.abstract.en`, `dc.subject`, `dc.subject.en`, `dc.description.tableofcontents`, `dc.date.issued`, `escuela`, `renati.advisor.orcid`. `renati.juror` no se captura fiable. |
 | **Buzón de ficha** | `validator/buzon.py` | Módulo buzón de ficha (una ranura, TTL 1h), `publicar_ficha`/`leer_ficha`; forma parte del handover v1.7.0. |
 | **Constancias** | `validator/constancia.py` | Genera constancias por autor usando plantilla oficial (Modelo B) y MERGEFIELDs a texto plano; forma parte del endpoint `POST /constancia`. |
 
