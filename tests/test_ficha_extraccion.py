@@ -95,6 +95,31 @@ def test_el_indice_no_detectado_si_el_documento_no_lo_tiene():
     assert ficha["dc.description.tableofcontents"]["valor"] is None
 
 
+def test_la_linea_de_keywords_no_se_cola_en_el_resumen_en_espanol():
+    """Hay tesis que repiten el «Keywords:» dentro del Resumen.
+
+    La línea de palabras clave no es parte del resumen: si se cuela, el
+    texto que va a DSpace como `dc.description.abstract` termina con una
+    etiqueta que no le corresponde.
+    """
+    cfg = configuracion_base()
+    cfg["resumen_parrafos_extra"] = ["Keywords: keyword0, keyword1, keyword2."]
+    path = compilar_docx(cfg)
+    try:
+        ficha = _ficha(path)
+    finally:
+        import os
+
+        os.unlink(path)
+
+    resumen = ficha["dc.description.abstract"]["valor"]
+    assert resumen.startswith("resumen0")
+    assert "Keywords" not in resumen
+    assert "Palabras clave" not in resumen
+    # El resumen en inglés sigue intacto.
+    assert ficha["dc.description.abstract.en"]["valor"].startswith("abstract0")
+
+
 def test_ficha_valores_esperados_del_doc_bueno():
     path = compilar_docx(configuracion_base())
     try:

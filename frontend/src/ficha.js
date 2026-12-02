@@ -28,19 +28,21 @@ export const CAMPO_ORCID_ASESOR = 'renati.advisor.orcid'
 
 // Orden y tipo de cada campo en pantalla. `lista` = varios valores (uno por
 // línea en el textarea); `lista-autor` = una entrada por autor, alineada por
-// posición; `area` = texto largo.
+// posición; `area` = texto largo. Cada versión va junto a la suya: el
+// resumen en inglés detrás del español, las palabras clave en inglés detrás
+// de las españolas, y el índice al final (es el bloque más largo).
 export const CAMPOS_EXTRAIDOS = [
   { campo: CAMPO_TITULO, etiqueta: 'Título', tipo: 'texto' },
   { campo: CAMPO_AUTORES, etiqueta: 'Autores', tipo: 'lista' },
   { campo: CAMPO_ADVISEOR, etiqueta: 'Asesor', tipo: 'texto' },
   { campo: CAMPO_RESUMEN, etiqueta: 'Resumen', tipo: 'area' },
+  { campo: CAMPO_RESUMEN_EN, etiqueta: 'Resumen (inglés)', tipo: 'area', filas: 10 },
   { campo: CAMPO_PALABRAS, etiqueta: 'Palabras clave', tipo: 'lista' },
+  { campo: CAMPO_PALABRAS_EN, etiqueta: 'Palabras clave (inglés)', tipo: 'lista' },
   { campo: CAMPO_ANIO, etiqueta: 'Año de emisión', tipo: 'texto' },
   { campo: CAMPO_ESCUELA, etiqueta: 'Escuela', tipo: 'texto' },
   { campo: CAMPO_JURADO, etiqueta: 'Jurado', tipo: 'texto' },
   { campo: CAMPO_INDICE, etiqueta: 'Índice de contenidos', tipo: 'area', filas: 10 },
-  { campo: CAMPO_RESUMEN_EN, etiqueta: 'Resumen (inglés)', tipo: 'area', filas: 10 },
-  { campo: CAMPO_PALABRAS_EN, etiqueta: 'Palabras clave (inglés)', tipo: 'lista' },
 ]
 
 export const CAMPOS_MANUALES = [

@@ -29,7 +29,7 @@ completo que encontraron**, con su página.
 | Autores | `dc.contributor.author` | `caratula_autores_*` | Sin cambio: lista de nombres |
 | Asesor | `dc.contributor.advisor` | regla de asesor en carátula | Sin cambio, salvo el recorte del ORCID pegado (2026-11-23) |
 | ORCID del asesor | `renati.advisor.orcid` | carátula, etiqueta del asesor | La API publica el valor normalizado en la ficha verde y comprueba el checksum (RN-09). |
-| Resumen | `dc.description.abstract` | `resumen_longitud` | Sin cambio: texto completo |
+| Resumen | `dc.description.abstract` | `resumen_longitud` | Sin cambio: texto completo, sin la línea de palabras clave (en español o en inglés) |
 | Resumen en inglés | `dc.description.abstract.en` | sección «Abstract» del DOCX | Captura nueva (2026-11-30): texto del abstract, sin la línea de palabras clave |
 | Palabras clave | `dc.subject` | `palabras_clave_minimo` | Sin cambio: lista de entradas |
 | Palabras clave en inglés | `dc.subject.en` | línea «Keywords» del Abstract | Captura nueva (2026-11-30): lista de entradas |

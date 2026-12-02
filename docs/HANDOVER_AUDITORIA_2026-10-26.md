@@ -689,7 +689,7 @@ verificación.
 | AUD-33 | Int1 | **cerrado** (botón "+" del userscript) | `22e6a19` (PR #71) |
 | AUD-34 | Int1 | **cerrado** (claves entre comillas en el escáner) | `efca435` (PR #71) |
 | Nuevo: cache compilado por hilo | Int3 | **decidido: no se implementa** (0.1 % de mejora medida; §12.3) | — |
-| Nuevo: ficha bilingüe e índice de contenidos | Int3 | **implementado** (tres capturas más del motor: `dc.description.abstract.en`, `dc.subject.en` y `dc.description.tableofcontents`; el índice usa el modo nuevo `extraccion.modo: indice`. Contrato de la API v1.16.0, cambio aditivo) | rama `feature/ficha-ingles-indice` (pendiente de PR y fusión) |
+| Nuevo: ficha bilingüe e índice de contenidos | Int3 | **implementado** (tres capturas más del motor: `dc.description.abstract.en`, `dc.subject.en` y `dc.description.tableofcontents`; el índice usa el modo nuevo `extraccion.modo: indice`. Contrato de la API v1.16.0, cambio aditivo) | rama `feature/ficha-ingles-indice` (PR #137 abierto, pendiente de fusión) |
 
 ### Seguimiento de correctitud — 2026-11-12
 

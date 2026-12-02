@@ -173,7 +173,9 @@ reglas:
     campo: dc.description.abstract
     modo: texto
     unir: true
-    filtro: ^(?!\s*palabras\s+clave)
+    # Excluye la línea de palabras clave (español o inglés) del resumen:
+    # hay tesis que repiten el «Keywords:» dentro del Resumen.
+    filtro: ^(?!\s*(?:palabras\s+clave|keywords))
     seccion:
       inicio: ^\s*resumen\s*$
 

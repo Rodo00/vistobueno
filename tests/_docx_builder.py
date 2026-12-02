@@ -610,6 +610,10 @@ def _document_xml(cfg: dict) -> str:
             )
             claves = ", ".join(f"clave{i}" for i in range(cfg["palabras_clave_n"]))
             paras.append(_body_para(f"Palabras clave: {claves}"))
+            # Párrafos extra dentro de la sección Resumen (por ejemplo, una
+            # línea «Keywords:» repetida por el estudiante).
+            for texto in cfg.get("resumen_parrafos_extra", []):
+                paras.append(_body_para(texto))
         if h == "ABSTRACT":
             paras.append(
                 _body_para(" ".join(f"abstract{i}" for i in range(cfg["abstract_palabras"])))

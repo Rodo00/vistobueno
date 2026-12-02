@@ -7,7 +7,9 @@ import {
   CAMPO_DNI_AUTOR,
   CAMPO_INDICE,
   CAMPO_MATRICULA,
+  CAMPO_PALABRAS,
   CAMPO_PALABRAS_EN,
+  CAMPO_RESUMEN,
   CAMPO_RESUMEN_EN,
   CAMPO_TITULO,
   CAMPOS_EXTRAIDOS,
@@ -104,6 +106,13 @@ describe('ficha: índice y resumen en inglés (v1.16.0)', () => {
     expect(porCampo[CAMPO_INDICE].filas).toBeGreaterThan(4)
     expect(porCampo[CAMPO_RESUMEN_EN].tipo).toBe('area')
     expect(porCampo[CAMPO_PALABRAS_EN].tipo).toBe('lista')
+  })
+
+  it('cada versión en inglés va junto a la suya y el índice al final', () => {
+    const campos = CAMPOS_EXTRAIDOS.map((c) => c.campo)
+    expect(campos.indexOf(CAMPO_RESUMEN_EN)).toBe(campos.indexOf(CAMPO_RESUMEN) + 1)
+    expect(campos.indexOf(CAMPO_PALABRAS_EN)).toBe(campos.indexOf(CAMPO_PALABRAS) + 1)
+    expect(campos[campos.length - 1]).toBe(CAMPO_INDICE)
   })
 
   it('valorDe lee y establecerValor edita los campos nuevos', () => {
