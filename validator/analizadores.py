@@ -265,6 +265,69 @@ class AnalizadorXML(Analizador):
         return ok, detalle
 
 
+class AnalizadorPieEfectivo(Analizador):
+    """Comprueba si el pie efectivo de la primera sección imprime un número de página.
+
+    Si el primer `w:sectPr` declara `w:titlePg` (vivo), el pie efectivo es
+    `first`; si no, es `default`. Un campo `PAGE` en el pie efectivo hace que
+    la carátula muestre número de página (párr. 184 del manual).
+
+    Esta versión cubre el caso sin `titlePg`: comprueba que ningún pie del
+    paquete imprima PAGE (Word usa el pie predeterminado en la carátula cuando
+    no hay `titlePg`). Con `titlePg` declarado en la primera sección, la regla
+    se declara n/a (queda cubierta por `caratula_no_se_enumera`, que exige la
+    marca en algún `sectPr`).
+    """
+
+    def analizar(self, extracted: ExtractedDocx) -> tuple[bool, str]:
+        parte = self.config.get("parte", "document")
+        contexto = self.config.get("contexto", "todos")
+        xpath = self.config.get("xpath")
+        if not xpath:
+            raise ConfigurationError("pie_efectivo: falta 'xpath'")
+
+        nodos = extracted.xpath(parte, xpath, contexto)
+        if not nodos:
+            if self.config.get("n_a_si_sin_nodos"):
+                self.no_aplica = True
+                return True, "no aplica (sin nodos)"
+            return False, f"sin nodos: {xpath}"
+
+        sectpr = nodos[0]
+
+        # Verificar titlePg en el PRIMER sectPr (no en cualquier sectPr).
+        titlepg = sectpr.find(W + "titlePg")
+        titlepg_vivo = False
+        if titlepg is not None:
+            val = titlepg.get(W + "val")
+            # `<w:titlePg/>` sin val equivale a true.
+            titlepg_vivo = val is None or val not in ("0", "false", "off")
+
+        if titlepg_vivo:
+            # Con titlePg en la primera sección, el pie efectivo es "first".
+            # Resolver la referencia de pie de primera página requiere mapear
+            # r:id → parte de footer, lo que queda para una versión posterior.
+            # Queda cubierto por caratula_no_se_enumera (error).
+            self.no_aplica = True
+            return True, "no aplica (titlePg en primera sección; pie efectivo 'first')"
+
+        # Sin titlePg, el pie efectivo es "default". Comprobar si algún pie del
+        # paquete tiene PAGE: Word usa el predeterminado para la carátula.
+        footer_xpath = self.config.get("footer_xpath")
+        if not footer_xpath:
+            raise ConfigurationError("pie_efectivo: falta 'footer_xpath'")
+
+        footer_nodes = extracted.xpath("footer", footer_xpath, "todos")
+        if footer_nodes:
+            self.ultimo_nodo = footer_nodes[0]
+            return (
+                False,
+                detalle_xml_presencia("exists", len(footer_nodes), []),
+            )
+
+        return True, "cumple"
+
+
 class AnalizadorFormato(Analizador):
     """Resuelve el formato efectivo de los runs o párrafos sujetos a la regla.
 

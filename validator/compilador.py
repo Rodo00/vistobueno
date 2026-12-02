@@ -51,6 +51,7 @@ from .analizadores import (
     AnalizadorListaObligatoria,
     AnalizadorNotaPie,
     AnalizadorPaginacion,
+    AnalizadorPieEfectivo,
     AnalizadorRegex,
     AnalizadorTocApunta,
     AnalizadorTocNumeracion,
@@ -90,6 +91,7 @@ SECCIONES_ANALIZADOR = (
     "toc_numeracion",
     "deteccion_tipo",
     "extraccion",
+    "pie_efectivo",
 )
 
 
@@ -451,6 +453,7 @@ _FABRICAS: dict[str, Callable[[dict], Analizador]] = {
     "toc_numeracion": AnalizadorTocNumeracion,
     "deteccion_tipo": DeteccionTipo,
     "extraccion": AnalizadorExtraccion,
+    "pie_efectivo": AnalizadorPieEfectivo,
 }
 
 
