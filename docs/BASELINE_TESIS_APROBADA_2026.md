@@ -52,9 +52,10 @@ El logo mide 6.56 × 4.21 cm. La regla espera 6.73 × 4.84 cm con tolerancia de
 
 ### Fuente
 
-La prosa de la carátula, los preliminares, el cuerpo y las referencias usa
-Times New Roman. La medición con la regla extendida (propuesta RN-15) evalúa
-3170 runs en párrafos de nivel superior y no encuentra ninguno con otra fuente.
+La regla de RN-15 evalúa 2863 runs con texto de la carátula, los
+preliminares, el cuerpo, las referencias y los anexos. Todos pasan la
+comprobación de Times New Roman. La tesis conserva el semáforo verde
+con 0 errores y 6 avisos. Las cinco plantillas también pasan la regla.
 
 Las únicas excepciones están dentro de tablas del anexo de base de datos:
 1702 runs en Arial 8 pt y 214 en Calibri 11 pt. Son datos tabulados, no prosa.
@@ -84,10 +85,14 @@ La regla `numeracion_secuencia_paginas` (RN-08) aplica estas mediciones y la
 tesis aprobada la pasa: las 48 entradas imprimen página, el orden no
 decreciente y la primera arábiga (13) es la última romana (12) más uno.
 
-Las cinco plantillas oficiales guardan el índice dentro de un `w:sdt` (el
-campo TOC de Word), que el extractor no recorre, así que la regla no aplica
-en ellas. Sus 46 entradas sí obeyecen los tres invariantes: romanos ii a ix,
-arábigos 10 a 24 y primera arábiga = última romana + 1.
+Las cinco plantillas oficiales guardan el índice dentro de un `w:sdt`.
+La regla evalúa las 46 entradas de cada plantilla. Todas cumplen la
+secuencia, con romanos de ii a ix y arábigos de 10 a 24. La regla de
+correspondencia señala la entrada «Específicos», cuyo título en el
+manuscrito incluye una indicación para el asesor.
+
+Las plantillas conservan sus 2 o 4 errores. Cada una tiene 10 avisos
+y 41 reglas evaluadas. La tesis aprobada pasa las cinco reglas del índice.
 
 ## Detección del tipo de documento
 

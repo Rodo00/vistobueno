@@ -47,7 +47,7 @@ muestra la tolerancia en twips cuando en centímetros redondearía a `0.00 cm`.
 por quedar a más de 1 twip del valor exacto. 567 twips falla como desvío
 visible de 1.00 cm. Ver `tests/test_rn04_diagnostico_margen.py`.
 
-**Estado:** implementado.
+**Estado:** implementado en el PR #138, pendiente de integración.
 
 ## RN-05 · Palabras clave duplicadas
 
@@ -83,11 +83,11 @@ campos.
 título en la región de preliminares. Una mención en prosa no satisface la
 regla.
 
-**Estado:** implementado. Nueva regla `numeracion_secuencia_paginas`
-(severidad `warning`) en `reglas_unt.yaml`, analizador `numeracion_paginas` en
-`validator/analizadores.py`, registrado en `validator/compilador.py` y
-`validator/dsl_check.py`. La tesis aprobada pasa: 48 entradas con página,
-romanos ii–xii, arábigos 13–115, primer arábigo = último romano + 1.
+**Estado:** secuencia integrada en el PR #140. El seguimiento añade títulos
+exactos en preliminares y lee las entradas dentro de un índice automático
+de Word. La tesis aprobada pasa con 48 entradas. Las cinco plantillas
+pasan la secuencia con 46 entradas cada una. La verificación de cada
+folio contra la página final se hace en Word.
 
 ## RN-13 · Anexos
 
@@ -112,8 +112,13 @@ fuente. Las únicas excepciones están dentro de tablas del anexo de base de
 datos: Arial 8 pt y Calibri 11 pt. Un run Arial insertado en Dedicatoria falla
 en la página 3 y uno insertado en Referencias falla en la página 78.
 
-**Estado:** decidido técnicamente. La excepción de tablas queda registrada para
-ratificación de biblioteca. Implementación pendiente.
+**Implementación:** `fuente_principal` conserva la severidad `error` y
+evalúa los runs con texto en el contexto `manuscrito`. Este contexto incluye
+listas y excluye tablas, títulos de sección, captions y entradas del índice.
+La tesis aprobada sigue verde. Las cinco plantillas pasan la regla de fuente.
+
+**Estado:** implementado. La excepción de tablas queda registrada para
+ratificación de biblioteca.
 
 ## Detección del tipo de documento
 

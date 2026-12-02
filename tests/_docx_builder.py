@@ -133,12 +133,18 @@ def _run(texto: str, rpr_inner: str = "") -> str:
     return f'<w:r>{rpr}<w:t xml:space="preserve">{texto}</w:t></w:r>'
 
 
+_FUENTE_PROSA = '<w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman"/>'
+
+
 def _run_portada(spec: dict) -> str:
     """Run de portada; permite probar herencia y runs vacíos (M1).
 
     - `run_vacio`: antepone un run sin texto (no debe eximir al párrafo).
     - `sin_rpr`: no declara formato directo (lo aportan estilo/docDefaults).
     - `estilo_caracter`: usa `w:rStyle` en vez de `w:b`/`w:sz` directos.
+
+    La fuente se declara siempre (salvo con `sin_rpr`): el manual prescribe
+    Times New Roman en cada elemento de la carátula (RN-15).
     """
     if spec.get("sin_rpr"):
         run = _run(spec["texto"])
@@ -148,7 +154,8 @@ def _run_portada(spec: dict) -> str:
     rpr = ""
     if spec.get("estilo_caracter"):
         rpr += f'<w:rStyle w:val="{spec["estilo_caracter"]}"/>'
-    else:
+    rpr += _FUENTE_PROSA
+    if not spec.get("estilo_caracter"):
         if spec.get("negrita"):
             rpr += "<w:b/>"
         if spec.get("sz"):
@@ -172,7 +179,9 @@ def _cover_para(spec: dict) -> str:
     if spec.get("orcid"):
         rid = spec.get("rid", "rIdOrc")
         texto = spec.get("texto", "https://orcid.org/0000-0002-1825-0097")
-        rpr = f'<w:rPr><w:sz w:val="{spec["sz"]}"/></w:rPr>' if spec.get("sz") else ""
+        rpr = f"<w:rPr>{_FUENTE_PROSA}"
+        rpr += f'<w:sz w:val="{spec["sz"]}"/>' if spec.get("sz") else ""
+        rpr += "</w:rPr>"
         return (
             f'<w:p><w:pPr><w:jc w:val="{spec.get("jc", "center")}"/></w:pPr>'
             f'<w:hyperlink r:id="{rid}" xmlns:r="{RNS}">'
@@ -190,7 +199,12 @@ def _cover_para(spec: dict) -> str:
 
 
 def _body_para(texto: str) -> str:
-    return f"<w:p>{_run(texto)}</w:p>"
+    """Párrafo de prosa que no es cuerpo (resumen, referencias, anexos).
+
+    Declara la fuente del manuscrito (RN-15): el manual exige Times New
+    Roman en el «Formato general» (párr. 126-127).
+    """
+    return f"<w:p>{_run(texto, _FUENTE_PROSA)}</w:p>"
 
 
 def _cuerpo_runs(texto: str, rpr: str, cfg: dict) -> str:
@@ -572,6 +586,7 @@ def _document_xml(cfg: dict) -> str:
 
     # Preliminares (resumen con su contenido, luego referencias y anexos)
     indices_separados = cfg.get("indices_paginas_separadas", False)
+    titulo_indice_interno = cfg.get("tdc_titulo_interno") if cfg.get("tdc_campo_word") else None
     for h in cfg["headings"]:
         if indices_separados and h in (
             "INDICE DE CONTENIDOS",
@@ -579,7 +594,8 @@ def _document_xml(cfg: dict) -> str:
             "INDICE DE FIGURAS",
         ):
             paras.append(_page_break_para())
-        paras.append(_heading(h))
+        if not titulo_indice_interno or h not in ("ÍNDICE", "INDICE DE CONTENIDOS"):
+            paras.append(_heading(h))
         if h == "INTRODUCCIÓN":
             # Párrafos de prosa del cuerpo: viven entre Introducción y
             # Referencias (el extractor define el cuerpo por ese rango
@@ -603,7 +619,18 @@ def _document_xml(cfg: dict) -> str:
             if cfg.get("cambios_seguimiento"):
                 paras.append(_track_change_para(cfg))
         if h == "INDICE DE CONTENIDOS":
-            paras.extend(_tdc_para(e) for e in cfg.get("tdc_entradas", []))
+            entradas = [_tdc_para(e) for e in cfg.get("tdc_entradas", [])]
+            if cfg.get("tdc_campo_word"):
+                paras.append(
+                    "<w:sdt><w:sdtPr><w:docPartObj>"
+                    '<w:docPartGallery w:val="Table of Contents"/>'
+                    "</w:docPartObj></w:sdtPr><w:sdtContent>"
+                    '<w:p><w:pPr><w:pStyle w:val="TtuloTDC"/></w:pPr>'
+                    f"<w:r><w:t>{titulo_indice_interno or 'Tabla de contenido'}</w:t></w:r></w:p>"
+                    f"{''.join(entradas)}</w:sdtContent></w:sdt>"
+                )
+            else:
+                paras.extend(entradas)
         if h == "RESUMEN":
             paras.append(
                 _body_para(" ".join(f"resumen{i}" for i in range(cfg["resumen_palabras"])))

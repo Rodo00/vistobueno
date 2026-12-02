@@ -1,11 +1,17 @@
 """Extracción y normalización de un DOCX para el motor de reglas.
 
 Encapsula el acceso al paquete OPC (zip) y expone los árboles XML
-necesarios (document.xml, footer1.xml, header1.xml) más el contexto
-"cuerpo": los párrafos del cuerpo REAL del documento (desde el heading
-"Introducción" hasta antes de "Referencias"/"Anexos"), excluyendo
-headings, párrafos vacíos y captions de tabla. Ver
-unt_format_rules_schema.yaml para la convención completa de
+necesarios (document.xml, footer1.xml, header1.xml) más los contextos
+de selección de párrafos:
+
+- "cuerpo": los párrafos del cuerpo REAL del documento (desde el heading
+  "Introducción" hasta antes de "Referencias"/"Anexos"), excluyendo
+  headings, párrafos vacíos y captions de tabla;
+- "manuscrito": la prosa de TODO el manuscrito (carátula, preliminares,
+  cuerpo, referencias y anexos), sin tablas, títulos ni contenido
+  generado por Word (RN-15).
+
+Ver unt_format_rules_schema.yaml para la convención completa de
 mecanismo_verificable.
 
 Partes OPC mínimas que admite el extractor:
@@ -231,7 +237,7 @@ def _rango_cuerpo(doc) -> tuple[list, int, int]:
                 return i
         return None
 
-    inicio = _timbre(re.compile(r"^INTRODUCCI"))
+    inicio = _timbre(re.compile(r"^(?:(?:[IVXLCDM]+|\d+)\.\s*)?INTRODUCCI"))
     fin = None
     for pat in (re.compile(r"^REFERENCIAS"), re.compile(r"^BIBLIOGRAF"), re.compile(r"^ANEXOS")):
         fin = _timbre(pat, desde=inicio if inicio is not None else 0)
@@ -241,6 +247,41 @@ def _rango_cuerpo(doc) -> tuple[list, int, int]:
     start = inicio + 1 if inicio is not None else 0
     end = fin if fin is not None else len(paras)
     return paras, start, end
+
+
+def parrafos_indice_word(bloque) -> list:
+    """Párrafos de un control de tabla de contenidos de Word."""
+    if bloque.tag != W + "sdt":
+        return []
+    galeria = bloque.find(f"{W}sdtPr/{W}docPartObj/{W}docPartGallery")
+    contenido = bloque.find(W + "sdtContent")
+    if galeria is None or galeria.get(W + "val") != "Table of Contents" or contenido is None:
+        return []
+    return contenido.findall(W + "p")
+
+
+def _titulos_preliminares(doc) -> set:
+    """Encabezados anteriores al cuerpo, incluso en el índice automático."""
+    paras, inicio, fin = _rango_cuerpo(doc)
+    limite = inicio - 1 if inicio else fin
+    cuerpo = doc.find(W + "body")
+    if cuerpo is None:
+        return set()
+    corte = paras[limite] if limite < len(paras) else None
+    titulos = set()
+    for bloque in cuerpo:
+        if bloque is corte:
+            break
+        candidatos = [bloque] if bloque.tag == W + "p" else parrafos_indice_word(bloque)
+        for p in candidatos:
+            estilo = p.find(f"{W}pPr/{W}pStyle")
+            style_id = estilo.get(W + "val", "") if estilo is not None else ""
+            if es_heading(style_id) or (
+                bloque.tag == W + "sdt"
+                and style_id.casefold() in {"tocheading", "ttulotdc", "titulotdc"}
+            ):
+                titulos.add(p)
+    return titulos
 
 
 def _cuerpo_paras(doc) -> set:
@@ -307,6 +348,103 @@ def _cuerpo_prosa(doc, styles=None) -> set:
             continue
         result.add(p)
     return result
+
+
+# Estilos de párrafo cuyo contenido genera Word (índice de contenidos, lista
+# de tablas y de figuras). No son prosa del autor: su tipografía viene de los
+# estilos del campo, no de lo que escribió el estudiante (RN-15).
+def es_estilo_entrada_indice(style_id: str | None) -> bool:
+    """¿El identificador es un estilo de entrada de índice de Word?"""
+    return bool(style_id and re.fullmatch(r"(?:toc|tdc)[1-9]", style_id, re.I))
+
+
+# Estilos de título de tabla o de figura. El manual prescribe su formato
+# (APA) y no el de la prosa (RN-15).
+_REX_ESTILO_CAPTION = re.compile(r"^(caption|descripcin|descripcion)$", re.I)
+
+
+def _es_estilo_generado(style_id: str | None, resolutor: ResolvedorFormato) -> bool:
+    """¿El estilo del párrafo corresponde a contenido generado por Word?
+
+    Se reconoce por el identificador (`TOC1`, `TDC1`) y por el nombre
+    visible (`toc 1`, `table of figures`), que es el que Word escribe en el
+    documento.
+    """
+    if es_estilo_entrada_indice(style_id):
+        return True
+    for nombre in resolutor.nombres_estilo(style_id) if style_id else []:
+        n = nombre.strip().lower()
+        if n.startswith("toc ") or n in ("table of figures", "table of contents"):
+            return True
+    return False
+
+
+def _es_estilo_caption(style_id: str | None, resolutor: ResolvedorFormato) -> bool:
+    """¿El estilo del párrafo es el de un título de tabla o de figura?"""
+    if style_id and _REX_ESTILO_CAPTION.match(style_id):
+        return True
+    for nombre in resolutor.nombres_estilo(style_id) if style_id else []:
+        if nombre.strip().lower() == "caption":
+            return True
+    return False
+
+
+_REX_NOTA_APA = re.compile(r"^(NOTA|FUENTE)\.")
+
+
+def _es_nota_de_tabla_o_figura(p, texto: str, resolutor: ResolvedorFormato) -> bool:
+    """Reconoce leyendas APA después de una tabla, figura o título de figura."""
+    if not _REX_NOTA_APA.match(texto):
+        return False
+    anterior = p.getprevious()
+    while anterior is not None and anterior.tag == W + "p":
+        if next(anterior.iter(W + "drawing"), None) is not None:
+            return True
+        estilo = anterior.find(f"{W}pPr/{W}pStyle")
+        style_id = estilo.get(W + "val") if estilo is not None else None
+        if _es_estilo_caption(style_id, resolutor):
+            return True
+        texto_anterior = _texto_normalizado(anterior)
+        if texto_anterior and not _REX_NOTA_APA.match(texto_anterior):
+            return False
+        anterior = anterior.getprevious()
+    return anterior is not None and anterior.tag == W + "tbl"
+
+
+def _manuscrito_prosa(doc, styles=None) -> set:
+    """Párrafos de prosa de TODO el manuscrito (RN-15).
+
+    Cubre carátula, preliminares, cuerpo, referencias y anexos. El manual
+    prescribe Times New Roman en el «Formato general» (párr. 126-127) y en
+    cada elemento de la carátula (párr. 148-183), así que la fuente se
+    exige en toda la prosa del manuscrito.
+
+    Quedan fuera, con un alcance declarado:
+
+    - el contenido de las tablas: los párrafos de una tabla no son de nivel
+      superior y el manual no prescribe su tipografía;
+    - los títulos (estilos de encabezado): tienen tipografía propia;
+    - las entradas generadas por Word (índice de contenidos, lista de
+      tablas y de figuras): las produce un campo, no el autor;
+    - los títulos de tabla y de figura (estilo «caption»);
+    - las notas «Nota.»/«Fuente.» que acompañan a las tablas;
+    - los párrafos vacíos.
+    """
+    resolutor = ResolvedorFormato(styles)
+    resultado = set()
+    for p in doc.xpath("//w:body/w:p", namespaces=NS):
+        pPr = p.find(W + "pPr")
+        st = pPr.find(W + "pStyle") if pPr is not None else None
+        style_id = st.get(W + "val") if st is not None else None
+        if es_heading(style_id):
+            continue
+        texto = _texto_normalizado(p)
+        if not texto or _es_nota_de_tabla_o_figura(p, texto, resolutor):
+            continue
+        if _es_estilo_generado(style_id, resolutor) or _es_estilo_caption(style_id, resolutor):
+            continue
+        resultado.add(p)
+    return resultado
 
 
 def _secciones_cuerpo(doc) -> set:
@@ -807,6 +945,11 @@ class ExtractedDocx:
     # Párrafos de la carátula (primera sección; issue handover #3): las
     # reglas de carátula validan SOLO estos, no keywords repetidas en el cuerpo.
     _caratula: set = field(default_factory=set, repr=False)
+    _titulos_preliminares: set = field(default_factory=set, repr=False)
+    # Párrafos de prosa de todo el manuscrito (RN-15): carátula,
+    # preliminares, cuerpo, referencias y anexos. Sin tablas, títulos ni
+    # contenido generado por Word.
+    _manuscrito: set = field(default_factory=set, repr=False)
     # Párrafos de la carátula **más el párrafo que cierra la sección** (el
     # `w:p` con `w:pPr/w:sectPr` que lleva la ciudad y el año). Usado por las
     # reglas de la ficha de depósito (diseño 17, AUD-26).
@@ -868,6 +1011,10 @@ class ExtractedDocx:
     def is_cuerpo_prosa(self, node) -> bool:
         """¿El nodo vive en un párrafo de prosa del cuerpo?"""
         return _para_ancestor(node) in self._cuerpo_prosa
+
+    def is_manuscrito(self, node) -> bool:
+        """¿El nodo vive en un párrafo de prosa del manuscrito (RN-15)?"""
+        return _para_ancestor(node) in self._manuscrito
 
     def is_caratula(self, node) -> bool:
         """¿El nodo vive en un párrafo de la carátula (primera sección)?"""
@@ -996,7 +1143,9 @@ class ExtractedDocx:
         `contexto == "seccion_cuerpo"`, por las secciones que rigen ese
         cuerpo (márgenes, papel), lo que deja fuera las secciones landscape
         de anexos; con `contexto == "caratula"`, por los párrafos de la
-        primera sección (carátula).
+        primera sección (carátula); con `contexto == "manuscrito"`, por la
+        prosa de todo el manuscrito (RN-15). `titulos_preliminares` selecciona
+        los títulos anteriores a la Introducción.
         """
         clave = (parte, contexto, xpath_expr)
         if clave in self._cache:
@@ -1030,6 +1179,10 @@ class ExtractedDocx:
                 nodos = [n for n in nodos if self.is_cuerpo(n)]
             if contexto == "cuerpo_prosa":
                 nodos = [n for n in nodos if self.is_cuerpo_prosa(n)]
+            if contexto == "manuscrito":
+                nodos = [n for n in nodos if self.is_manuscrito(n)]
+            if contexto == "titulos_preliminares":
+                nodos = [n for n in nodos if _para_ancestor(n) in self._titulos_preliminares]
             if contexto == "seccion_cuerpo":
                 nodos = [n for n in nodos if self.es_seccion_cuerpo(n)]
         self._cache[clave] = nodos
@@ -1162,6 +1315,8 @@ def extract(docx_path: str) -> ExtractedDocx:
         footnotes=footnotes,
         _cuerpo=_cuerpo_paras(document),
         _cuerpo_prosa=_cuerpo_prosa(document, styles),
+        _manuscrito=_manuscrito_prosa(document, styles),
+        _titulos_preliminares=_titulos_preliminares(document),
         _caratula=_caratula_paras(document),
         _caratula_ficha=_caratula_ficha_paras(document),
         _secciones_cuerpo=_secciones_cuerpo(document),
